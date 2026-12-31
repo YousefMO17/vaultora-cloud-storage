@@ -6,6 +6,8 @@ const VERIFY_LIMIT = 64 * 1024 * 1024; // The browser hashes a whole file in mem
 
 // The one large upload this page is sending now, or null.
 let active = null;
+// The last list the server sent. It keeps the Resume button alive during an outage.
+let knownUploads = [];
 
 function showMessage(text, state) {
   $("message").textContent = text;
@@ -150,11 +152,12 @@ async function cancelUpload(upload) {
   await refreshUploads();
 }
 
-function uploadRow(upload) {
+function uploadRow(upload, fresh) {
   const sending = active?.id === upload.id;
   const row = document.createElement("li");
   const text = document.createElement("span");
-  const state = sending ? "sending now" : `${upload.parts.length} of ${upload.part_count} parts stored`;
+  const stored = fresh ? `${upload.parts.length} of ${upload.part_count} parts stored` : "waiting for the server";
+  const state = sending ? "sending now" : stored;
   text.textContent = `${upload.original_name} (${readableSize(upload.size_bytes)}): ${state}`;
 
   const resume = document.createElement("button");
@@ -174,10 +177,10 @@ function uploadRow(upload) {
 
 async function refreshUploads() {
   const response = await fetch("/api/uploads").catch(() => null);
-  if (!response?.ok) return; // Keep the last known list. The files note explains the outage.
-  const uploads = await response.json();
-  $("upload-rows").replaceChildren(...uploads.map(uploadRow));
-  $("uploads").hidden = uploads.length === 0;
+  const fresh = Boolean(response?.ok);
+  if (fresh) knownUploads = await response.json();
+  $("upload-rows").replaceChildren(...knownUploads.map((upload) => uploadRow(upload, fresh)));
+  $("uploads").hidden = knownUploads.length === 0;
 }
 
 async function verifyFile(file) {

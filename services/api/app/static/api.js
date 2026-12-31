@@ -12,7 +12,10 @@ export class ApiError extends Error {
 
 // Every call the user causes goes through here, so the page can show its request id.
 export async function request(method, path, { body, headers, signal } = {}) {
-  const response = await fetch(path, { method, body, headers, signal });
+  const response = await fetch(path, { method, body, headers, signal }).catch((error) => {
+    // fetch throws a TypeError when no answer came at all. A pause is not a TypeError.
+    throw error instanceof TypeError ? new ApiError("The server cannot be reached.", 0) : error;
+  });
   $("trace-request").textContent = `${method} ${path}`;
   $("trace-status").textContent = response.status;
   $("trace-id").textContent = response.headers.get("X-Request-ID") ?? "–";

@@ -23,3 +23,5 @@ Option 2, plus compensation: after a failed insert, delete the object only when 
 - An unreachable database leaves an orphan. The log event `orphan_possible` names it.
 
 The best argument against this choice is that option 3 finds incomplete uploads with a simple query, while orphans here require comparing two systems. Revisit in milestone 02, where an upload lasts minutes and an explicit in-progress state is needed anyway.
+
+**Update, milestone 02:** large uploads use option 3, see [decision 5](0005-upload-state-in-postgresql.md). Small uploads keep option 2.

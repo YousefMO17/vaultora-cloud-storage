@@ -56,6 +56,10 @@ def test_half_a_part_is_never_recorded_and_frees_its_place(lab, upload):
     time.sleep(1)
     assert lab.http.get(f"/api/uploads/{upload['id']}").json()["parts"] == []
     assert lab.put_part(upload, DATA, 1).status_code == 200
+    # Regression: a closed connection was logged as a server error with a traceback.
+    log = lab.compose("logs", "api", "--no-log-prefix")
+    assert '"status": 499' in log
+    assert "unhandled_error" not in log
 
 
 def test_a_silent_sender_loses_its_place(lab, upload):

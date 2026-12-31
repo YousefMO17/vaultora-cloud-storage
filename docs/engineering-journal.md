@@ -1,6 +1,6 @@
 # Engineering journal
 
-Problems that actually happened while building milestone 01, in order.
+Problems that actually happened while building Vaultora, in order. 1 to 6 belong to milestone 01, 7 to 10 to milestone 02.
 
 ## 1. The object store said healthy while files were unreadable
 
@@ -43,3 +43,31 @@ Problems that actually happened while building milestone 01, in order.
 - **Fix:** at most five uploads run at once. Others get `503 server_busy`, which correctly means "try again".
 - **Regression test:** `test_extra_parallel_uploads_are_asked_to_wait`.
 - **Still open:** a client that sends very slowly keeps its place. That matters once the service is reachable by strangers.
+
+## 7. A clean machine could not start the worker
+
+- **Symptom:** CI failed with `pull access denied for vaultora-api`. The same commit worked on the laptop.
+- **Cause:** the worker named the API's image but had no `build` line. The laptop already had that image. A clean machine tried to download it.
+- **Fix:** both services now share the `build` line.
+- **Regression test:** `test_every_service_with_our_image_can_build_it`.
+
+## 8. Stopping the worker always took 10 seconds
+
+- **Symptom:** `docker compose stop` waited 10 seconds, and the worker ended with exit code 137.
+- **Cause:** the first process in a container ignores SIGTERM unless it installs a handler. Docker waited, then killed it.
+- **Fix:** the worker handles SIGTERM and closes its database connections. Stopping it now takes about one second.
+- **Regression test:** `test_worker_stops_when_asked_instead_of_being_killed`.
+
+## 9. A user's pause was logged as a server error
+
+- **Symptom:** pressing Pause wrote `unhandled_error`, a traceback and status `500` for each part on the way.
+- **Cause:** a closed connection raises an exception while the body is read, and nothing handled it. An error alarm would have rung for normal use.
+- **Fix:** a closed connection is now status `499`, which Nginx made common for this case, without a traceback.
+- **Regression test:** `test_half_a_part_is_never_recorded_and_frees_its_place`.
+
+## 10. The Resume button stayed disabled after the server disappeared
+
+- **Symptom:** while recording the demo, the API was killed. The page reported the failure, but the upload still said "sending now" and could not be resumed without a reload.
+- **Cause:** the list of uploads was drawn again only when the server answered, which it could not do.
+- **Fix:** the page keeps the last known list and draws it as "waiting for the server".
+- **Regression test:** `test_an_upload_can_continue_after_the_server_disappears`.

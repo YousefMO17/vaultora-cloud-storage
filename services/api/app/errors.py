@@ -77,6 +77,17 @@ class ReceiveTimeout(VaultoraError):
     code = "receive_timeout"
 
 
+class ClientGone(VaultoraError):
+    """The client paused or lost its connection. Nobody reads this answer.
+
+    499 is not an official status. Nginx made it common for exactly this case.
+    It keeps a user's pause out of the server errors.
+    """
+
+    status = 499
+    code = "client_gone"
+
+
 class VerificationFailed(VaultoraError):
     """The assembled object differs from the parts that were accepted."""
 

@@ -18,8 +18,8 @@ function wait(ms, signal) {
 // A lost connection, a busy server or a damaged part may work next time.
 // Anything else (cancelled, wrong size) will fail again in the same way.
 function worthRetrying(error) {
-  if (error instanceof ApiError) return [408, 503].includes(error.status) || error.code === "part_damaged";
-  return error instanceof TypeError; // What fetch throws when the network fails.
+  if (!(error instanceof ApiError)) return false;
+  return [0, 408, 503].includes(error.status) || error.code === "part_damaged"; // 0: no answer
 }
 
 async function withRetries(action, signal) {

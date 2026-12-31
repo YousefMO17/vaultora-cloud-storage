@@ -8,8 +8,9 @@ from uuid import UUID
 from fastapi import APIRouter, Header, Request
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, ConfigDict
+from starlette.requests import ClientDisconnect
 
-from .errors import InvalidUpload, LengthRequired, ReceiveTimeout
+from .errors import ClientGone, InvalidUpload, LengthRequired, ReceiveTimeout
 from .limits import upload_slot
 from .schemas import FileOut
 from .uploads import UploadService
@@ -66,6 +67,8 @@ async def receive(request: Request, expected: int, timeout_seconds: int) -> byte
                 body += chunk
     except TimeoutError as exc:
         raise ReceiveTimeout("The part arrived too slowly. Send it again.") from exc
+    except ClientDisconnect as exc:
+        raise ClientGone("The client closed the connection.") from exc
     return body
 
 

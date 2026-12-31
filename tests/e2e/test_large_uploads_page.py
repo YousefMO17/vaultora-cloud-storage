@@ -105,3 +105,24 @@ def test_a_short_network_failure_repairs_itself(page, lab, video):
     choose_and_send(page, video)
     expect(page.locator("#message")).to_contain_text("4 parts verified", timeout=15000)
     assert len(failures) == 1
+
+
+def test_an_upload_can_continue_after_the_server_disappears(page, lab, video):
+    """Regression: the row kept saying "sending now" and Resume stayed disabled."""
+    gone = []
+
+    def vanish(route):
+        if route.request.url.endswith("/parts/3"):
+            gone.append(True)
+        route.abort() if gone else route.continue_()
+
+    page.route("**/api/**", vanish)
+    choose_and_send(page, video)
+    expect(page.locator("#message")).to_have_text(
+        "Upload failed. The server cannot be reached.", timeout=30000
+    )
+    expect(page.get_by_text("waiting for the server")).to_be_visible()
+
+    page.unroute_all()
+    resume_with(page, video)
+    expect(page.locator("#message")).to_contain_text("4 parts verified", timeout=15000)
