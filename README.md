@@ -3,15 +3,19 @@
 <p align="center">A file storage platform built in ten milestones, one tested step at a time.</p>
 <p align="center"><a href="https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml"><img src="https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml/badge.svg" alt="CI status"></a></p>
 
-**Status: milestone 04 of 10.** Every upload of the same name is kept as a version, deleted files wait in a trash, and one command proves that a backup can be restored. Files live in folders and may be up to 2 GiB, sent in parts that survive a lost connection. It runs on one machine as a local lab. It is not a hosted service and it has no user accounts yet.
+**Status: milestone 05 of 10.** Two simulated devices keep a folder each equal to one vault, work without a connection, and end up with the same bytes. Every upload of the same name is kept as a version, deleted files wait in a trash, and large files survive a lost connection. It runs on one machine as a local lab. It is not a hosted service and it has no user accounts yet.
 
-![Three versions of report.txt. Version 3 is current and was restored from version 1](docs/images/version-history.png)
+![The web page beside the folders of two devices. All three show the same files](docs/images/two-devices.png)
 
-**[Watch the 35-second demo](docs/media/vaultora-04-demo.mp4)**: a file is overwritten by mistake and comes back, then a whole folder does. Earlier: [moving 33 MiB by changing one row](docs/media/vaultora-03-demo.mp4), [an upload that survives a killed API](docs/media/vaultora-02-demo.mp4).
+**[Watch the 37-second demo](docs/media/vaultora-05-demo.mp4)**: two devices lose the server, keep working and find each other again. Earlier: [a file is overwritten and comes back](docs/media/vaultora-04-demo.mp4), [moving 33 MiB by changing one row](docs/media/vaultora-03-demo.mp4), [an upload that survives a killed API](docs/media/vaultora-02-demo.mp4).
 
 ## What works today
 
 - Upload, list and download through a web page or the HTTP API.
+- **Device sync.** A small program keeps a folder equal to the vault, in both directions: new, changed, renamed and deleted files and folders. Two of them converge.
+- **A change feed** answers "what is new since my last question?" with one request. It never skips a change and needs no special case after a long time offline.
+- **A lost answer causes no duplicate.** Each upload of a device carries a number, so the server recognises a repetition.
+- The web page shows what a device has changed, without a reload.
 - **Versions.** The same name in the same folder becomes version 2. Every version can be downloaded or restored, and a restore copies no bytes and hides nothing.
 - **A trash.** Files, and whole folders with their files, can be brought back for 30 days, to the place they came from.
 - **Retention.** A worker removes old versions and old trash. It never removes bytes that another version still uses.
@@ -32,14 +36,19 @@
 
 ## Architecture
 
-![The API keeps names, versions and folders in PostgreSQL and only bytes in RustFS. The worker removes what is too old](docs/images/system.svg)
+![The API keeps names, versions and folders in PostgreSQL and only bytes in RustFS. Devices and the page talk only to the API](docs/images/system.svg)
 
 Folders and versions exist only in PostgreSQL. An object is written once and never overwritten. The API stores bytes **first** and records them **second**, for a whole small file and for each part of a large one. A recorded part is therefore really there, and a part without a record is simply sent again. PostgreSQL holds the state of every upload, so a restarted API continues where the old one stopped.
 
 | Diagram | Shows |
 |---|---|
 | [Runtime](docs/images/runtime.svg) | Containers, networks, ports and volumes |
-| [Data model](docs/images/data-model.svg) | Owners, folders, files and what ties them together |
+| [Data model](docs/images/data-model.svg) | The tables of this release |
+| [Change feed](docs/images/change-feed.svg) | Each item once, in its state of now |
+| [Order of changes](docs/images/change-order.svg) | How a device could miss a change, and why it cannot |
+| [Three descriptions](docs/images/three-states.svg) | How a device knows which side has changed |
+| [One round](docs/images/sync-round.svg) | The five steps of a device |
+| [A lost answer](docs/images/lost-answer.svg) | One upload, one version, whatever the line does |
 | [Versions](docs/images/versions.svg) | Three versions that need only two objects |
 | [Life of a file](docs/images/file-life.svg) | Listed, in the trash, gone |
 | [Retention](docs/images/retention.svg) | Two stores change without a shared transaction |
@@ -67,7 +76,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\vaultora.ps1 init
 powershell -ExecutionPolicy Bypass -File .\scripts\vaultora.ps1 start
 ```
 
-Open <http://127.0.0.1:8084>. Run `python scripts/make_fixture.py` to create `fixtures/notes.txt` (13 bytes) and `fixtures/big.bin` (33 MiB, five parts).
+Open <http://127.0.0.1:8085>. Run `python scripts/make_fixture.py` to create `fixtures/notes.txt` (13 bytes) and `fixtures/big.bin` (33 MiB, five parts).
 
 `init` writes a local `.env` with random passwords. On Linux, the same two steps are `python scripts/init_env.py` and `docker compose up --detach --build --wait`.
 
@@ -84,6 +93,27 @@ Open <http://127.0.0.1:8084>. Run `python scripts/make_fixture.py` to create `fi
 | `cleanup` | Runs one cleanup round now instead of waiting a minute |
 | `test` | Runs every test on separate, disposable stacks |
 | `reset` | **Deletes every stored file** after you type a confirmation |
+
+### Two devices on one computer
+
+A device is a normal folder and a program that keeps it in sync. It uses only Python's standard library. Start each one in its own terminal, from the repository folder:
+
+```powershell
+python -m device sync devices/laptop --watch 2
+```
+
+```powershell
+python -m device sync devices/desktop --watch 2
+```
+
+Now create, edit, rename or delete files in `devices/laptop` with any program. `Ctrl+C` stops a device. Without `--watch` it syncs once.
+
+| Command | What it does |
+|---|---|
+| `python -m device compare devices/laptop devices/desktop` | Reads every byte of both folders and lists the differences |
+| `python -m device status devices/laptop` | Shows what the device remembers |
+
+Use new, empty folders. **A device deletes in the vault what you delete in its folder.** The file is then in the trash.
 
 ### Run an earlier milestone
 
@@ -106,7 +136,9 @@ Releases never share or move data. To continue with your files from an earlier m
 | `GET /api/uploads` | Lists unfinished uploads |
 | `POST /api/uploads/{id}/complete` | Joins, verifies and publishes the file. Repeating it returns the same file |
 | `DELETE /api/uploads/{id}` | Cancels an unfinished upload and removes its parts |
-| `POST /api/files?folder_id=` | Stores a file of up to 10 MiB in one request, or its next version |
+| `GET /api/changes?cursor=&limit=` | What has changed since `cursor`, each item once. Without a cursor: everything. `cursor=now`: only a cursor |
+| `GET /api/operations/{id}` | What an upload with this `Idempotency-Key` has made, or 404 |
+| `POST /api/files?folder_id=` | Stores a file of up to 10 MiB in one request, or its next version. With an `Idempotency-Key` header, repeating it is safe |
 | `GET /api/files?folder_id=&limit=&cursor=` | Lists one folder, newest first. `X-Next-Cursor` leads to the next page |
 | `PATCH /api/files/{id}` | Changes `name`, `folder_id` or both |
 | `GET /api/files/{id}/content?version=` | Downloads the bytes of the current or of an older version |
@@ -129,24 +161,25 @@ Without `folder_id` or `parent_id`, a request means the top level. Every respons
 
 ## Tests
 
-252 automated tests run on every push: 101 unit, 132 integration against real PostgreSQL and RustFS containers, and 19 in a real browser. They kill the API and the database in the middle of an upload, upgrade old databases, save one name five times at the same moment, damage a backup on purpose and restore an undamaged one. See [test evidence](docs/evidence/milestone-04.md) for what was run, where, and what is not covered.
+252 automated tests run on every push: 101 unit, 132 integration against real PostgreSQL and RustFS containers, and 19 in a real browser. They kill the API and the database in the middle of an upload, upgrade old databases, save one name five times at the same moment, damage a backup on purpose and restore an undamaged one. Two devices do random work with random network breaks, and must end up equal. See [test evidence](docs/evidence/milestone-05.md) for what was run, where, and what is not covered.
 
 ## Known limits
 
 - **One copy of the data.** Everything is on one disk of one machine. This is not high availability. Versions are not a backup, and a backup only helps when you make one and move it to another disk.
-- **Overwriting gives no warning.** Two people who save the same name replace each other's current version. Both are in the history.
+- **Overwriting gives no warning.** If two devices edit the same file, the later one becomes current. Both are in the history. Milestone 06 is about this.
+- **The devices are a simulation.** They run on the same machine as the vault and were tested on Windows and Linux. They have no installer, and they ask for changes instead of being told.
 - **Every version costs its full size**, and nothing limits their number within the 30 days.
 - **No sign-in.** The owner is a cookie that anyone can change, so anyone who can open the page can read every file. That is why it listens on `127.0.0.1` only.
 - **After a page reload you must choose the file again.** A web page may not reopen a file by itself.
 - **Every byte passes through the API**, and at most five parts or small files at a time. One API process is the limit of this design.
-- **Uploading the same file again creates another version**, even when nothing changed. Repeating a part or a completion is safe, a new upload is new.
+- **Uploading the same file again creates another version**, even when nothing changed. Repeating a part, a completion or an upload with the same `Idempotency-Key` is safe. The page does not send that header yet.
 - **An orphaned object is still possible for small files** if the database dies right after the bytes are stored. The check finds it. Removing it is a manual step.
 - **Schema changes only go forward.** Going back means restoring a backup.
 - **Verify in the page stops at 64 MiB**, because the browser hashes a file in memory. Larger files are checked with a download and `Get-FileHash`.
 
 ## Roadmap
 
-01 working file journey · 02 large, resumable uploads · 03 folders and consistency checks · 04 versions and recovery (this release) · 05 device sync · 06 offline conflicts · 07 collaborative editing · 08 sharing and authorization · 09 resilience and cost · 10 integrated platform
+01 working file journey · 02 large, resumable uploads · 03 folders and consistency checks · 04 versions and recovery · 05 device sync (this release) · 06 offline conflicts · 07 collaborative editing · 08 sharing and authorization · 09 resilience and cost · 10 integrated platform
 
 ## Engineering notes
 
