@@ -1,14 +1,13 @@
-"""PostgreSQL access: one row of metadata per stored file."""
+"""The files table: one row of metadata per stored file."""
 
 from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-import psycopg
+from psycopg import Connection
 from psycopg.rows import class_row
-from psycopg_pool import ConnectionPool, PoolTimeout
 
-from .errors import DependencyUnavailable
+from .database import Database
 
 
 @dataclass(frozen=True)
@@ -22,57 +21,47 @@ class FileRecord:
     created_at: datetime
 
 
-class MetadataStore:
-    def __init__(self, database_url: str) -> None:
-        self._pool = ConnectionPool(
-            database_url,
-            min_size=1,
-            max_size=5,
-            timeout=3,
-            # Give up on a dead server quickly. The next request starts a fresh
-            # attempt, instead of waiting for an exponentially growing backoff.
-            reconnect_timeout=5,
-            kwargs={"connect_timeout": 3, "row_factory": class_row(FileRecord)},
-            check=ConnectionPool.check_connection,
-            open=False,
+def insert_file(
+    conn: Connection,
+    *,
+    file_id: UUID,
+    original_name: str,
+    object_key: str,
+    size_bytes: int,
+    sha256: str,
+    content_type: str,
+) -> FileRecord:
+    """Insert one row in the caller's transaction."""
+    return (
+        conn.cursor(row_factory=class_row(FileRecord))
+        .execute(
+            """
+            INSERT INTO files
+                (id, original_name, object_key, size_bytes, sha256, content_type)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            RETURNING id, original_name, object_key, size_bytes, sha256,
+                      content_type, created_at
+            """,
+            (file_id, original_name, object_key, size_bytes, sha256, content_type),
         )
+        .fetchone()
+    )
 
-    def open(self) -> None:
-        self._pool.open()
 
-    def close(self) -> None:
-        self._pool.close()
+class MetadataStore:
+    def __init__(self, database: Database) -> None:
+        self._database = database
 
-    def insert(
-        self,
-        *,
-        file_id: UUID,
-        original_name: str,
-        object_key: str,
-        size_bytes: int,
-        sha256: str,
-        content_type: str,
-    ) -> FileRecord:
-        """Insert one row. Leaving the `with` block commits the transaction."""
-        try:
-            with self._pool.connection() as conn:
-                return conn.execute(
-                    """
-                    INSERT INTO files
-                        (id, original_name, object_key, size_bytes, sha256, content_type)
-                    VALUES (%s, %s, %s, %s, %s, %s)
-                    RETURNING id, original_name, object_key, size_bytes, sha256,
-                              content_type, created_at
-                    """,
-                    (file_id, original_name, object_key, size_bytes, sha256, content_type),
-                ).fetchone()
-        except (psycopg.OperationalError, PoolTimeout) as exc:
-            raise DependencyUnavailable("The metadata database is unavailable.") from exc
+    def insert(self, **values) -> FileRecord:
+        """Insert one row in a transaction of its own."""
+        with self._database.transaction() as conn:
+            return insert_file(conn, **values)
 
     def get(self, file_id: UUID) -> FileRecord | None:
-        try:
-            with self._pool.connection() as conn:
-                return conn.execute(
+        with self._database.transaction() as conn:
+            return (
+                conn.cursor(row_factory=class_row(FileRecord))
+                .execute(
                     """
                     SELECT id, original_name, object_key, size_bytes, sha256,
                            content_type, created_at
@@ -80,14 +69,15 @@ class MetadataStore:
                     WHERE id = %s
                     """,
                     (file_id,),
-                ).fetchone()
-        except (psycopg.OperationalError, PoolTimeout) as exc:
-            raise DependencyUnavailable("The metadata database is unavailable.") from exc
+                )
+                .fetchone()
+            )
 
     def list_recent(self, limit: int = 100) -> list[FileRecord]:
-        try:
-            with self._pool.connection() as conn:
-                return conn.execute(
+        with self._database.transaction() as conn:
+            return (
+                conn.cursor(row_factory=class_row(FileRecord))
+                .execute(
                     """
                     SELECT id, original_name, object_key, size_bytes, sha256,
                            content_type, created_at
@@ -96,9 +86,9 @@ class MetadataStore:
                     LIMIT %s
                     """,
                     (limit,),
-                ).fetchall()
-        except (psycopg.OperationalError, PoolTimeout) as exc:
-            raise DependencyUnavailable("The metadata database is unavailable.") from exc
+                )
+                .fetchall()
+            )
 
     def ping(self) -> None:
         """Prove that the files table answers, not only that the port is open."""

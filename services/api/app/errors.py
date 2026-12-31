@@ -46,6 +46,44 @@ class ObjectMissing(VaultoraError):
     code = "object_missing"
 
 
+class UploadNotFound(VaultoraError):
+    status = 404
+    code = "upload_not_found"
+
+
+class UploadClosed(VaultoraError):
+    """The upload was completed, cancelled or expired. Its state refuses this step."""
+
+    status = 409
+    code = "upload_closed"
+
+
+class UploadIncomplete(VaultoraError):
+    status = 409
+    code = "upload_incomplete"
+
+
+class PartDamaged(VaultoraError):
+    """The bytes that arrived are not the bytes the client hashed."""
+
+    status = 422
+    code = "part_damaged"
+
+
+class ReceiveTimeout(VaultoraError):
+    """The client holds an upload place but sends too slowly."""
+
+    status = 408
+    code = "receive_timeout"
+
+
+class VerificationFailed(VaultoraError):
+    """The assembled object differs from the parts that were accepted."""
+
+    status = 500
+    code = "verification_failed"
+
+
 class DependencyUnavailable(VaultoraError):
     """PostgreSQL or the object store did not answer. Retrying may help."""
 

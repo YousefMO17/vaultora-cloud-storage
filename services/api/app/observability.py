@@ -8,7 +8,9 @@ from datetime import UTC, datetime
 
 request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
 
-EXTRA_FIELDS = ("method", "path", "status", "duration_ms", "file_id", "size_bytes", "code")
+EXTRA_FIELDS = (
+    "method", "path", "status", "duration_ms", "file_id", "part", "size_bytes", "code", "result",
+)  # fmt: skip
 
 
 class JsonFormatter(logging.Formatter):
