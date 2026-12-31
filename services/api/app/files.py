@@ -8,7 +8,7 @@ from uuid import UUID, uuid4
 
 from .errors import DependencyUnavailable, InvalidUpload, UploadTooLarge
 from .folders import FolderStore, check_name
-from .metadata import FileRecord, MetadataStore
+from .metadata import Base, FileRecord, MetadataStore
 from .objects import CHUNK_BYTES, ObjectStore
 from .paging import Page
 
@@ -61,6 +61,8 @@ class FileService:
         content_type: str | None,
         body: BinaryIO,
         operation_id: UUID | None = None,
+        base: Base | None = None,
+        device: str = "",
     ) -> FileRecord:
         """Store bytes first, metadata second, so a listed file has its bytes.
 
@@ -85,6 +87,8 @@ class FileService:
                 sha256=sha256,
                 content_type=content_type or "application/octet-stream",
                 operation_id=operation_id,
+                base=base,
+                device=device,
             )
         except Exception:
             self._compensate(object_key)
@@ -94,7 +98,7 @@ class FileService:
             self._compensate(object_key)  # The first request has stored these bytes already.
             return record
         log.info(
-            "metadata_committed",
+            "conflict_kept" if record.conflict_of else "metadata_committed",
             extra={"file_id": str(record.id), "version": record.version, "object_key": object_key},
         )
         return record

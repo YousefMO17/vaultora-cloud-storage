@@ -50,7 +50,7 @@ def test_an_old_database_is_upgraded_only_when_asked(old, released):
     assert old.sql("SELECT to_regclass('folders') IS NULL") == "t"
 
     old.migrate("python", "-m", "app.migrate", "--adopt", str(released))
-    assert versions(old) == "1,2,3,4,5,6,7,8,9"
+    assert versions(old) == "1,2,3,4,5,6,7,8,9,10"
     owner = "00000000-0000-4000-8000-000000000001"
     assert old.sql("SELECT id, original_name, current_version, owner_id, folder_id FROM files") == (
         f"{FILE}|old.txt|1|{owner}|"
@@ -71,7 +71,7 @@ def test_running_again_changes_nothing(lab):
     before = lab.migrate(*STATUS)
     assert [line.split()[1] for line in before.splitlines()] == [
         "files", "uploads", "owners_and_folders", "listing_index",
-        "versions", "trash", "one_file_per_name", "changes", "operations",
+        "versions", "trash", "one_file_per_name", "changes", "operations", "conflicts",
     ]  # fmt: skip
     assert '"ran": []' in lab.migrate("python", "-m", "app.migrate")
     assert lab.migrate(*STATUS) == before

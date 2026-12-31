@@ -13,7 +13,7 @@ from starlette.requests import ClientDisconnect
 from .errors import ClientGone, InvalidUpload, LengthRequired, ReceiveTimeout
 from .limits import upload_slot
 from .owners import CurrentOwner
-from .schemas import FileOut
+from .schemas import BaseText, DeviceName, FileOut
 from .uploads import UploadService
 
 router = APIRouter(prefix="/api/uploads")
@@ -27,6 +27,8 @@ class UploadIn(BaseModel):
     size_bytes: int
     content_type: str = ""
     folder_id: UUID | None = None
+    base: BaseText | None = None
+    device: DeviceName = ""
 
 
 class PartOut(BaseModel):
@@ -88,8 +90,15 @@ async def receive(request: Request, expected: int, silence_seconds: float) -> by
 
 @router.post("", status_code=201)
 def start_upload(request: Request, owner: CurrentOwner, wanted: UploadIn) -> UploadOut:
+    """A base is compared when the upload is complete. Until then the file may change."""
     record = service(request).start(
-        owner.id, wanted.folder_id, wanted.name, wanted.content_type, wanted.size_bytes
+        owner.id,
+        wanted.folder_id,
+        wanted.name,
+        wanted.content_type,
+        wanted.size_bytes,
+        wanted.base,
+        wanted.device,
     )
     return UploadOut.model_validate(record)
 

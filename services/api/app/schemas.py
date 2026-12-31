@@ -5,11 +5,18 @@ from typing import Annotated
 from uuid import UUID
 
 from fastapi import Query
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .paging import LARGEST_PAGE
 
 PageSize = Annotated[int, Query(ge=1, le=LARGEST_PAGE)]
+
+# The largest number a PostgreSQL integer can hold.
+VersionNumber = Annotated[int, Field(ge=1, le=2_147_483_647)]
+
+# What an upload was edited from: "new", or a file and its version, such as "8413…:4".
+BaseText = Annotated[str, Field(pattern=r"^(new|[0-9a-f]{8}(-[0-9a-f]{4,12}){4}:[1-9]\d{0,8})$")]
+DeviceName = Annotated[str, Field(max_length=100)]
 
 
 class Changes(BaseModel):
@@ -43,3 +50,5 @@ class FileOut(BaseModel):
     created_at: datetime
     version: int
     changed_at: datetime
+    # Set while this file is the second half of a conflict: the id of the first half.
+    conflict_of: UUID | None

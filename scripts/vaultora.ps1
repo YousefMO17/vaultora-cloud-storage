@@ -62,7 +62,7 @@ switch ($Command) {
     'backup' { Invoke-Native python scripts/backup.py save $Service }
     'drill' { Invoke-Native python scripts/backup.py drill $Service }
     'reset' {
-        Write-Warning 'This permanently deletes every file and row stored in THIS lab (volumes vaultora-m05_db-data and vaultora-m05_object-data).'
+        Write-Warning 'This permanently deletes every file and row stored in THIS lab (volumes vaultora-m06_db-data and vaultora-m06_object-data).'
         if ((Read-Host "Type DELETE VAULTORA DATA to continue") -cne 'DELETE VAULTORA DATA') {
             Write-Host 'Nothing was deleted.'
             return

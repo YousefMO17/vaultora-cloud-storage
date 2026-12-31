@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from .changes import ChangeStore
 from .config import Settings
+from .conflicts import ConflictStore
 from .database import Database
 from .files import FileService
 from .folders import FolderStore
@@ -28,6 +29,7 @@ class Services:
     history: HistoryStore
     trash: TrashStore
     changes: ChangeStore
+    conflicts: ConflictStore
     uploads: UploadService
     retention: Retention
 
@@ -50,6 +52,7 @@ def build_services(settings: Settings) -> Services:
         history=HistoryStore(database),
         trash=TrashStore(database),
         changes=ChangeStore(database),
+        conflicts=ConflictStore(database),
         uploads=UploadService(
             UploadStore(database),
             metadata,

@@ -29,7 +29,7 @@ def record(size, part_bytes=8, parts=()):
     now = datetime.now(UTC)
     return UploadRecord(
         uuid4(), OWNER, None, "big.bin", "x/y", size, part_bytes, "storage-1", "open", 0, False,
-        now, now, parts,
+        now, now, None, "", parts,
     )  # fmt: skip
 
 

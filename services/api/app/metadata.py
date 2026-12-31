@@ -1,9 +1,11 @@
 """Files and their versions: names and history here, bytes in the object store."""
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
+from itertools import count
 from uuid import UUID, uuid4
 
 import psycopg
@@ -38,12 +40,33 @@ class FileRecord:
     sha256: str
     content_type: str
     changed_at: datetime
+    conflict_of: UUID | None = None
+
+
+@dataclass(frozen=True)
+class Base:
+    """What an upload was edited from: a version its sender has seen, or no file at all."""
+
+    file_id: UUID | None = None
+    version: int = 0
+
+    @classmethod
+    def parse(cls, text: str | None) -> "Base | None":
+        """The text was checked at the door: "new", or an id, a colon and a number."""
+        if text is None:
+            return None
+        if text == "new":
+            return cls()
+        file_id, _, version = text.partition(":")
+        return cls(UUID(file_id), int(version))
 
 
 COLUMNS = """
     f.id, f.owner_id, f.folder_id, f.original_name, f.created_at,
     v.number AS version, v.object_key, v.size_bytes, v.sha256, v.content_type,
-    v.created_at AS changed_at
+    v.created_at AS changed_at,
+    (SELECT c.file_id FROM conflicts c JOIN files o ON o.id = c.file_id
+     WHERE c.copy_id = f.id AND o.deleted_at IS NULL) AS conflict_of
 """
 CURRENT = "files f JOIN versions v ON v.file_id = f.id AND v.number = f.current_version"
 
@@ -80,13 +103,86 @@ def publish(
     size_bytes: int,
     sha256: str,
     content_type: str,
+    base: Base | None = None,
+    device: str = "",
 ) -> FileRecord:
-    """Make stored bytes visible: version 1 of a new file, or the next one of a known name.
+    """Make stored bytes visible. The caller holds the lock of the tree.
 
-    One statement decides which. Two uploads of the same name at the same moment
-    queue up on the lock, and both end up in the history.
+    With a base, they replace only what the sender has seen. Without one, the sender does not
+    say, and the bytes become the next version of the name, as in earlier milestones.
     """
-    file_id, number = conn.execute(
+    content = (object_key, size_bytes, sha256, content_type)
+    current = _rival(conn, owner_id, folder_id, original_name, base) if base else None
+    if current is None:
+        file_id, number = _claim_name(conn, owner_id, folder_id, original_name)
+    elif (current.id, current.version) == (base.file_id, base.version) or current.sha256 == sha256:
+        file_id, number = current.id, current.version + 1
+        conn.execute("UPDATE files SET current_version = %s WHERE id = %s", (number, file_id))
+    else:
+        file_id, number = _put_next_to(conn, current, base, device), 1
+    add_version(conn, file_id, number, *content)
+    return read_file(conn, file_id)
+
+
+def _rival(
+    conn: Connection, owner_id: UUID, folder_id: UUID | None, original_name: str, base: Base
+) -> FileRecord | None:
+    """The file that these bytes would replace. An edited file is found by its id, because it
+    may have a new name by now. If it is gone, only the name counts."""
+    found = f"SELECT {COLUMNS} FROM {CURRENT} WHERE f.deleted_at IS NULL AND f.owner_id = %(owner)s"  # noqa: S608
+    values = {"owner": owner_id, "id": base.file_id, "value": folder_id, "name": original_name}
+    files = files_cursor(conn)
+    if base.file_id and (file := files.execute(f"{found} AND f.id = %(id)s", values).fetchone()):
+        return file
+    place = f"{equals('f.folder_id', folder_id)} AND f.original_name = %(name)s"
+    return files.execute(f"{found} AND {place}", values).fetchone()
+
+
+def _put_next_to(conn: Connection, current: FileRecord, base: Base, device: str) -> UUID:
+    """Somebody else was faster. Neither of the two is thrown away, and both can be seen."""
+    copy_id = uuid4()
+    for number in count(1):
+        name = conflict_name(current.original_name, device, number)
+        added = conn.execute(
+            """
+            INSERT INTO files (id, owner_id, folder_id, original_name, current_version)
+            VALUES (%s, %s, %s, %s, 1)
+            ON CONFLICT (owner_id, folder_id, original_name) WHERE deleted_at IS NULL DO NOTHING
+            """,
+            (copy_id, current.owner_id, current.folder_id, name),
+        ).rowcount
+        if added:
+            break
+    known = base.version if base.file_id == current.id else None
+    conn.execute(
+        """
+        INSERT INTO conflicts (copy_id, file_id, owner_id, base_version, device)
+        VALUES (%s, %s, %s, %s, %s)
+        """,
+        (copy_id, current.id, current.owner_id, known, device),
+    )
+    return copy_id
+
+
+def conflict_name(name: str, device: str, number: int) -> str:
+    """notes.txt becomes "notes (conflict from laptop).txt", so it still opens in the same program.
+
+    The device chose its own name. Only harmless characters of it may become part of a file name.
+    """
+    stem, dot, ending = name.rpartition(".")
+    if not stem or len(ending) > 20:  # "README", ".profile" or a sentence with a full stop.
+        stem, dot, ending = name, "", ""
+    device = " ".join(re.sub(r"[^\w -]", " ", device).split())[:40]
+    words = ["conflict", f"from {device}" if device else "", str(number) if number > 1 else ""]
+    note = f" ({' '.join(filter(None, words))})"
+    return stem[: 255 - len(note + dot + ending)] + note + dot + ending
+
+
+def _claim_name(
+    conn: Connection, owner_id: UUID, folder_id: UUID | None, original_name: str
+) -> tuple[UUID, int]:
+    """Version 1 of a new file, or the next one of a known name. One statement decides which."""
+    return conn.execute(
         """
         INSERT INTO files (id, owner_id, folder_id, original_name, current_version)
         VALUES (%s, %s, %s, %s, 1)
@@ -96,8 +192,6 @@ def publish(
         """,
         (uuid4(), owner_id, folder_id, original_name),
     ).fetchone()
-    add_version(conn, file_id, number, object_key, size_bytes, sha256, content_type)
-    return read_file(conn, file_id)
 
 
 def add_version(
@@ -198,14 +292,14 @@ class MetadataStore:
         return record
 
     def get_by_key(self, object_key: str) -> FileRecord:
-        """The version that these bytes were published as. A restored copy has a higher number."""
+        """The version that these bytes were published as. Restored ones came later."""
         with self._database.transaction() as conn:
             record = (
                 files_cursor(conn)
                 .execute(
                     f"""
                     SELECT {COLUMNS} FROM files f JOIN versions v ON v.file_id = f.id
-                    WHERE v.object_key = %s ORDER BY v.number LIMIT 1
+                    WHERE v.object_key = %s ORDER BY v.created_at, v.number LIMIT 1
                     """,  # noqa: S608
                     (object_key,),
                 )

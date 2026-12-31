@@ -7,17 +7,15 @@ from uuid import UUID
 
 from fastapi import APIRouter, File, Header, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict
 
 from .files import FileService
 from .history import HistoryStore
+from .metadata import Base
 from .owners import CurrentOwner
-from .schemas import Changes, FileOut, PageSize
+from .schemas import BaseText, Changes, DeviceName, FileOut, PageSize, VersionNumber
 
 router = APIRouter(prefix="/api/files")
-
-# The largest number a PostgreSQL integer can hold.
-VersionNumber = Annotated[int, Field(ge=1, le=2_147_483_647)]
 
 
 class FileChange(Changes):
@@ -52,11 +50,24 @@ def upload_file(
     owner: CurrentOwner,
     file: Annotated[UploadFile, File()],
     folder_id: UUID | None = None,
+    base: BaseText | None = None,
+    device: DeviceName = "",
     idempotency_key: Annotated[UUID | None, Header()] = None,
 ) -> FileOut:
-    """With an Idempotency-Key, sending the same request again is safe."""
+    """With an Idempotency-Key, sending the same request again is safe.
+
+    With a base, nothing is replaced that the sender has not seen. If the file has moved on
+    since, the bytes are stored next to it, and `conflict_of` in the answer says so.
+    """
     record = service(request).upload(
-        owner.id, folder_id, file.filename, file.content_type, file.file, idempotency_key
+        owner.id,
+        folder_id,
+        file.filename,
+        file.content_type,
+        file.file,
+        operation_id=idempotency_key,
+        base=Base.parse(base),
+        device=device,
     )
     return FileOut.model_validate(record)
 
@@ -85,9 +96,14 @@ def change_file(
 
 
 @router.delete("/{file_id}", status_code=204)
-def delete_file(request: Request, owner: CurrentOwner, file_id: UUID) -> None:
-    """Into the trash. The bytes and all versions stay until retention ends."""
-    request.app.state.services.trash.put_file(owner.id, file_id)
+def delete_file(
+    request: Request, owner: CurrentOwner, file_id: UUID, version: VersionNumber | None = None
+) -> None:
+    """Into the trash. The bytes and all versions stay until retention ends.
+
+    With a version, only if that is still the current one.
+    """
+    request.app.state.services.trash.put_file(owner.id, file_id, version)
 
 
 @router.get("/{file_id}/versions")

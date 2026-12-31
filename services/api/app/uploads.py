@@ -79,6 +79,8 @@ class UploadService:
         raw_name: str,
         content_type: str,
         size_bytes: int,
+        base: str | None = None,
+        device: str = "",
     ) -> UploadRecord:
         name = clean_name(raw_name)
         if size_bytes <= 0:
@@ -100,6 +102,8 @@ class UploadService:
             size_bytes=size_bytes,
             part_bytes=self._part_bytes,
             storage_upload_id=storage_id,
+            base=base,
+            device=device,
         )
         log.info("upload_started", extra={"file_id": str(upload_id), "size_bytes": size_bytes})
         return self._uploads.get(upload_id)

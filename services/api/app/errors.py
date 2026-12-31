@@ -83,6 +83,18 @@ class OperationNotFound(VaultoraError):
     code = "operation_not_found"
 
 
+class ConflictNotFound(VaultoraError):
+    status = 404
+    code = "conflict_not_found"
+
+
+class VersionChanged(VaultoraError):
+    """The client decided about a version that is not the current one any more."""
+
+    status = 409
+    code = "version_changed"
+
+
 class FolderNotFound(VaultoraError):
     """Also the answer for a folder of someone else: its existence is not our news to tell."""
 

@@ -11,11 +11,12 @@ from psycopg.rows import class_row
 from .database import Database
 from .errors import UploadClosed, UploadIncomplete, UploadNotFound
 from .folders import explained, lock_tree
-from .metadata import publish
+from .metadata import Base, publish
 
 SELECT_UPLOAD = """
     SELECT id, owner_id, folder_id, original_name, content_type, size_bytes, part_bytes,
-           storage_upload_id, status, bytes_received, storage_cleared, created_at, updated_at
+           storage_upload_id, status, bytes_received, storage_cleared, created_at, updated_at,
+           base, device
     FROM uploads
 """
 
@@ -42,6 +43,8 @@ class UploadRecord:
     storage_cleared: bool
     created_at: datetime
     updated_at: datetime
+    base: str | None
+    device: str
     parts: tuple[Part, ...] = ()
 
     @property
@@ -91,18 +94,20 @@ class UploadStore:
         size_bytes: int,
         part_bytes: int,
         storage_upload_id: str,
+        base: str | None,
+        device: str,
     ) -> None:
         with explained(), self._database.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO uploads
                     (id, owner_id, folder_id, original_name, content_type, size_bytes,
-                     part_bytes, storage_upload_id)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                     part_bytes, storage_upload_id, base, device)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 """,
                 (
                     upload_id, owner_id, folder_id, original_name, content_type, size_bytes,
-                    part_bytes, storage_upload_id,
+                    part_bytes, storage_upload_id, base, device,
                 ),
             )  # fmt: skip
 
@@ -212,6 +217,8 @@ class UploadStore:
                     size_bytes=upload.size_bytes,
                     sha256=sha256,
                     content_type=upload.content_type,
+                    base=Base.parse(upload.base),
+                    device=upload.device,
                 )
 
     def close(self, upload_id: UUID, status: str, allowed: tuple[str, ...]) -> bool:

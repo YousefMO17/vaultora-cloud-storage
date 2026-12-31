@@ -9,7 +9,13 @@ import psycopg
 from psycopg.rows import class_row
 
 from .database import Database
-from .errors import FileNotFound, FolderNotEmpty, FolderNotFound, InvalidCursor
+from .errors import (
+    FileNotFound,
+    FolderNotEmpty,
+    FolderNotFound,
+    InvalidCursor,
+    VersionChanged,
+)
 from .folders import check_name, lock_tree, path_of
 from .metadata import CURRENT, FileRecord, explained, read_file
 from .paging import Page, decode_cursor, make_page
@@ -27,31 +33,41 @@ class TrashedFile:
     deleted_path: list[str]
 
 
+def trash_file(
+    conn: psycopg.Connection, owner_id: UUID, file_id: UUID, version: int | None = None
+) -> None:
+    """The caller holds the lock of the tree. With a version: not if a newer one has arrived."""
+    row = conn.execute(
+        """
+        SELECT folder_id, current_version FROM files
+        WHERE id = %s AND owner_id = %s AND deleted_at IS NULL
+        """,
+        (file_id, owner_id),
+    ).fetchone()
+    if row is None:
+        raise FileNotFound("No file has this id.")
+    folder_id, current = row
+    if version is not None and version != current:
+        raise VersionChanged(f"This file is at version {current} now. It was not deleted.")
+    path = [folder.name for folder in path_of(conn, owner_id, folder_id)] if folder_id else []
+    conn.execute(
+        """
+        UPDATE files SET deleted_at = now(), deleted_from = folder_id,
+                         deleted_path = %s, folder_id = NULL
+        WHERE id = %s
+        """,
+        (path, file_id),
+    )
+
+
 class TrashStore:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    def put_file(self, owner_id: UUID, file_id: UUID) -> None:
+    def put_file(self, owner_id: UUID, file_id: UUID, version: int | None = None) -> None:
         with self._database.transaction() as conn:
             lock_tree(conn, owner_id)  # The folder keeps its place while we note its path.
-            row = conn.execute(
-                """
-                SELECT folder_id FROM files
-                WHERE id = %s AND owner_id = %s AND deleted_at IS NULL
-                """,
-                (file_id, owner_id),
-            ).fetchone()
-            if row is None:
-                raise FileNotFound("No file has this id.")
-            path = [folder.name for folder in path_of(conn, owner_id, row[0])] if row[0] else []
-            conn.execute(
-                """
-                UPDATE files SET deleted_at = now(), deleted_from = folder_id,
-                                 deleted_path = %s, folder_id = NULL
-                WHERE id = %s
-                """,
-                (path, file_id),
-            )
+            trash_file(conn, owner_id, file_id, version)
         log.info("file_trashed", extra={"file_id": str(file_id)})
 
     def put_folder(self, owner_id: UUID, folder_id: UUID) -> int:
