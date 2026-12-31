@@ -3,8 +3,8 @@
   Run any released milestone exactly as it was published, next to the others.
 .DESCRIPTION
   Each milestone gets its own copy of the code (a Git worktree of its tag), its own
-  .env, Compose project, port and volumes. Switching stops containers. It never
-  deletes a volume and never moves data between versions.
+  .env, Compose project, port and volumes. Switching removes containers and networks,
+  which hold no files. It never deletes a volume and never moves data between versions.
 
   "practice" makes a disposable copy that you may edit and break. It has its own
   project name, port, volumes and image, so the released copy never notices.
@@ -134,7 +134,7 @@ if ($Command -eq 'start') {
         $otherFolder = Get-Folder $other
         if ((Test-Path $otherFolder) -and (Test-Running (Get-ProjectName $otherFolder))) {
             "Stopping $other. Its files are kept."
-            docker compose --project-directory $otherFolder stop
+            docker compose --project-directory $otherFolder down
             if ($LASTEXITCODE -ne 0) { throw "Could not stop $other." }
         }
     }
@@ -146,6 +146,8 @@ if ($Command -eq 'start') {
 
 $folder = Get-Folder $tag
 if (-not (Test-Path $folder)) { throw "$tag was never prepared, so there is nothing to $Command." }
-if ($Command -eq 'stop') { docker compose --project-directory $folder stop }
+# "down" without --volumes keeps every file. A stopped project would keep its two networks, and
+# Docker has addresses for about thirty. After a few milestones nothing would start any more.
+if ($Command -eq 'stop') { docker compose --project-directory $folder down }
 if ($Command -eq 'status') { docker compose --project-directory $folder ps --all }
 if ($LASTEXITCODE -ne 0) { throw "'$Command' failed." }
