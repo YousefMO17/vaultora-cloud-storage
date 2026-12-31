@@ -6,11 +6,10 @@
 #>
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('init', 'start', 'status', 'logs', 'migrations', 'check', 'test', 'stop', 'restart', 'down', 'cleanup', 'reset')]
+    [ValidateSet('init', 'start', 'status', 'logs', 'migrations', 'check', 'test', 'stop', 'restart', 'down', 'cleanup', 'backup', 'drill', 'reset')]
     [string]$Command,
 
     [Parameter(Position = 1)]
-    [ValidateSet('api', 'worker', 'migrate', 'db', 'objects')]
     [string]$Service
 )
 
@@ -26,6 +25,11 @@ function Invoke-Native {
     if ($LASTEXITCODE -ne 0) { throw "'$args' failed with exit code $LASTEXITCODE" }
 }
 
+$services = 'api', 'worker', 'migrate', 'db', 'objects'
+if ($Command -in 'backup', 'drill') {
+    if (-not $Service) { throw "Name the backup folder, for example: $Command backups\monday" }
+}
+elseif ($Service -and $Service -notin $services) { throw "Unknown service '$Service'. Use one of: $($services -join ', ')" }
 $target = @(if ($Service) { $Service })
 
 switch ($Command) {
@@ -54,8 +58,11 @@ switch ($Command) {
     'restart' { Invoke-Native docker compose restart @target }
     'down' { Invoke-Native docker compose down }
     'cleanup' { Invoke-Native docker compose exec -T worker python -m app.worker --once }
+    # A new folder every time. An existing backup is never overwritten.
+    'backup' { Invoke-Native python scripts/backup.py save $Service }
+    'drill' { Invoke-Native python scripts/backup.py drill $Service }
     'reset' {
-        Write-Warning 'This permanently deletes every file and row stored in THIS lab (volumes vaultora-m03_db-data and vaultora-m03_object-data).'
+        Write-Warning 'This permanently deletes every file and row stored in THIS lab (volumes vaultora-m04_db-data and vaultora-m04_object-data).'
         if ((Read-Host "Type DELETE VAULTORA DATA to continue") -cne 'DELETE VAULTORA DATA') {
             Write-Host 'Nothing was deleted.'
             return

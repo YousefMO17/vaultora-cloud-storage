@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import BinaryIO
 
 import boto3
+from boto3.exceptions import Boto3Error
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 
@@ -49,6 +50,13 @@ class ObjectStore:
                 Bucket=self._bucket, Key=key, Body=body, ContentLength=size_bytes
             )
         except (BotoCoreError, ClientError) as exc:
+            raise DependencyUnavailable("The object store is unavailable.") from exc
+
+    def put_stream(self, key: str, body: BinaryIO) -> None:
+        """Store a stream that cannot rewind, for example a file inside an archive."""
+        try:
+            self._client.upload_fileobj(body, self._bucket, key)
+        except (BotoCoreError, ClientError, Boto3Error) as exc:
             raise DependencyUnavailable("The object store is unavailable.") from exc
 
     def open(self, key: str) -> Iterator[bytes]:

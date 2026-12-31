@@ -1,6 +1,7 @@
-"""Compare the two stores: python -m app.check [--older-than SECONDS] [--remove-orphans]"""
+"""Compare the two stores: python -m app.check [--older-than SECONDS] [--read] [--remove-orphans]"""
 
 import argparse
+import hashlib
 import logging
 import sys
 from collections.abc import Iterable
@@ -8,7 +9,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from .config import load_settings
-from .errors import VaultoraError
+from .errors import ObjectMissing, VaultoraError
 from .metadata import MetadataStore
 from .objects import ObjectStore
 from .observability import configure_logging
@@ -25,12 +26,13 @@ class Report:
     objects: int = 0
     missing: list[str] = field(default_factory=list)
     wrong_size: list[str] = field(default_factory=list)
+    damaged: list[str] = field(default_factory=list)
     orphans: list[str] = field(default_factory=list)
     recent: int = 0
 
     @property
     def healthy(self) -> bool:
-        return not (self.missing or self.wrong_size or self.orphans)
+        return not (self.missing or self.wrong_size or self.damaged or self.orphans)
 
 
 def compare(
@@ -71,6 +73,21 @@ def check(metadata: MetadataStore, objects: ObjectStore, older_than: int) -> Rep
     return compare(before, stored, metadata.references(), limit)
 
 
+def find_damaged(metadata: MetadataStore, objects: ObjectStore) -> list[str]:
+    """Read every byte and compare it with its hash. Slow on purpose: size alone proves little."""
+    damaged = []
+    for key, expected in metadata.hashes().items():
+        digest = hashlib.sha256()
+        try:
+            for chunk in objects.open(key):
+                digest.update(chunk)
+        except ObjectMissing:
+            continue  # Reported as missing, or retention removed it a moment ago.
+        if digest.hexdigest() != expected:
+            damaged.append(key)
+    return damaged
+
+
 def remove_orphans(metadata: MetadataStore, objects: ObjectStore, keys: list[str]) -> int:
     """Ask the database once more about each key, directly before deleting it."""
     removed = 0
@@ -86,6 +103,7 @@ def main() -> int:
     """Exit code 0: consistent. 1: problems found. 2: the check itself could not run."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--older-than", type=int, default=3600, metavar="SECONDS")
+    parser.add_argument("--read", action="store_true", help="also compare every SHA-256")
     parser.add_argument("--remove-orphans", action="store_true")
     options = parser.parse_args()
     configure_logging()
@@ -93,13 +111,17 @@ def main() -> int:
     services.database.open()
     try:
         report = check(services.metadata, services.objects, options.older_than)
-        print(f"files in the database   {report.files}")
+        if options.read:
+            report.damaged = find_damaged(services.metadata, services.objects)
+        print(f"contents in the database {report.files}")
         print(f"objects in the store    {report.objects}")
         print(f"missing objects         {len(report.missing)}")
         print(f"wrong size              {len(report.wrong_size)}")
+        if options.read:
+            print(f"damaged bytes           {len(report.damaged)}")
         print(f"orphaned objects        {len(report.orphans)}")
         print(f"too recent to judge     {report.recent}")
-        for problem in ("missing", "wrong_size", "orphans"):
+        for problem in ("missing", "wrong_size", "damaged", "orphans"):
             keys = getattr(report, problem)
             for key in keys[:MOST_LISTED]:
                 print(f"  {problem}: {key}")
