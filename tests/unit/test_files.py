@@ -1,0 +1,139 @@
+"""Write order and failure decisions, checked without any container."""
+
+import hashlib
+import io
+from datetime import UTC, datetime
+
+import pytest
+from app.errors import DependencyUnavailable, InvalidUpload, UploadTooLarge
+from app.files import FileService, clean_name, measure
+from app.metadata import FileRecord
+
+NOTES = b"Hello Youssef"
+
+
+class FakeObjects:
+    def __init__(self, calls):
+        self.calls = calls
+        self.data = {}
+        self.fail_put = False
+
+    def put(self, key, body, size_bytes):
+        self.calls.append("put")
+        if self.fail_put:
+            raise DependencyUnavailable("down")
+        self.data[key] = body.read()
+
+    def delete(self, key):
+        self.calls.append("delete")
+        del self.data[key]
+
+
+class FakeMetadata:
+    """insert_error is raised by insert; commits_anyway mimics a lost COMMIT reply."""
+
+    def __init__(self, calls):
+        self.calls = calls
+        self.rows = {}
+        self.insert_error = None
+        self.commits_anyway = False
+        self.fail_get = False
+
+    def insert(self, *, file_id, **values):
+        self.calls.append("insert")
+        if self.insert_error is None or self.commits_anyway:
+            self.rows[file_id] = FileRecord(id=file_id, created_at=datetime.now(UTC), **values)
+        if self.insert_error:
+            raise self.insert_error
+        return self.rows[file_id]
+
+    def get(self, file_id):
+        self.calls.append("get")
+        if self.fail_get:
+            raise DependencyUnavailable("down")
+        return self.rows.get(file_id)
+
+
+@pytest.fixture
+def parts():
+    calls = []
+    metadata, objects = FakeMetadata(calls), FakeObjects(calls)
+    return FileService(metadata, objects, max_bytes=100), metadata, objects, calls
+
+
+def test_upload_writes_bytes_before_metadata(parts):
+    service, metadata, objects, calls = parts
+    record = service.upload("notes.txt", "text/plain", io.BytesIO(NOTES))
+    assert calls == ["put", "insert"]
+    assert objects.data[record.object_key] == NOTES
+    assert record.size_bytes == 13
+    assert record.sha256 == hashlib.sha256(NOTES).hexdigest()
+
+
+def test_failed_object_write_never_reaches_the_database(parts):
+    service, metadata, objects, calls = parts
+    objects.fail_put = True
+    with pytest.raises(DependencyUnavailable):
+        service.upload("notes.txt", None, io.BytesIO(NOTES))
+    assert calls == ["put"]
+    assert metadata.rows == {}
+
+
+def test_rejected_row_deletes_the_new_object(parts):
+    service, metadata, objects, calls = parts
+    metadata.insert_error = ValueError("constraint")
+    with pytest.raises(ValueError):
+        service.upload("notes.txt", None, io.BytesIO(NOTES))
+    assert calls == ["put", "insert", "get", "delete"]
+    assert objects.data == {}
+
+
+def test_lost_commit_reply_keeps_the_bytes_of_a_committed_row(parts):
+    service, metadata, objects, calls = parts
+    metadata.insert_error = DependencyUnavailable("connection lost during COMMIT")
+    metadata.commits_anyway = True
+    with pytest.raises(DependencyUnavailable):
+        service.upload("notes.txt", None, io.BytesIO(NOTES))
+    assert "delete" not in calls
+    assert len(metadata.rows) == len(objects.data) == 1
+
+
+def test_unknown_commit_outcome_keeps_a_possible_orphan(parts):
+    service, metadata, objects, calls = parts
+    metadata.insert_error = DependencyUnavailable("down")
+    metadata.fail_get = True
+    with pytest.raises(DependencyUnavailable):
+        service.upload("notes.txt", None, io.BytesIO(NOTES))
+    assert "delete" not in calls
+    assert len(objects.data) == 1
+
+
+def test_measure_rewinds_so_the_same_bytes_can_be_stored():
+    body = io.BytesIO(NOTES)
+    assert measure(body, 100) == (13, hashlib.sha256(NOTES).hexdigest())
+    assert body.read() == NOTES
+
+
+def test_measure_accepts_the_limit_and_rejects_one_byte_more():
+    assert measure(io.BytesIO(b"x" * 100), 100)[0] == 100
+    with pytest.raises(UploadTooLarge):
+        measure(io.BytesIO(b"x" * 101), 100)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("notes.txt", "notes.txt"),
+        ("../../etc/passwd", "passwd"),
+        ("C:\\Users\\me\\notes.txt", "notes.txt"),
+        ("ملاحظات.txt", "ملاحظات.txt"),
+    ],
+)
+def test_clean_name_keeps_only_a_display_name(raw, expected):
+    assert clean_name(raw) == expected
+
+
+@pytest.mark.parametrize("raw", [None, "", "   ", "..", "folder/", "a\nb.txt", "x" * 256])
+def test_clean_name_rejects_unusable_names(raw):
+    with pytest.raises(InvalidUpload):
+        clean_name(raw)
