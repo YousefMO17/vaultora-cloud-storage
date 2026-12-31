@@ -27,6 +27,13 @@ class UploadTooLarge(VaultoraError):
     code = "upload_too_large"
 
 
+class ServerBusy(VaultoraError):
+    """Every upload place is taken. The request itself was fine."""
+
+    status = 503
+    code = "server_busy"
+
+
 class FileNotFound(VaultoraError):
     status = 404
     code = "file_not_found"

@@ -2,8 +2,8 @@
 
 import logging
 import time
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager, contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated
@@ -16,7 +16,13 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
 from .config import load_settings
-from .errors import DependencyUnavailable, LengthRequired, UploadTooLarge, VaultoraError
+from .errors import (
+    DependencyUnavailable,
+    LengthRequired,
+    ServerBusy,
+    UploadTooLarge,
+    VaultoraError,
+)
 from .files import FileService
 from .metadata import MetadataStore
 from .objects import ObjectStore
@@ -55,6 +61,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     objects.ensure_bucket()
 
     app.state.settings = settings
+    app.state.active_uploads = 0
     app.state.metadata = metadata
     app.state.objects = objects
     app.state.files = FileService(metadata, objects, settings.max_upload_bytes)
@@ -81,6 +88,19 @@ def check_declared_length(request: Request, max_upload_bytes: int) -> None:
         raise UploadTooLarge(f"The file is larger than {max_upload_bytes} bytes.")
 
 
+@contextmanager
+def upload_slot(request: Request) -> Iterator[None]:
+    """Hold one of a few upload places, so temporary files cannot fill /tmp."""
+    state = request.app.state
+    if state.active_uploads >= state.settings.max_parallel_uploads:
+        raise ServerBusy("Too many uploads at once. Try again shortly.")
+    state.active_uploads += 1
+    try:
+        yield
+    finally:
+        state.active_uploads -= 1
+
+
 @app.middleware("http")
 async def request_context(request: Request, call_next):
     """Give every request an id, a log line and basic browser protections."""
@@ -92,7 +112,10 @@ async def request_context(request: Request, call_next):
         try:
             if request.method == "POST" and request.url.path == "/api/files":
                 check_declared_length(request, request.app.state.settings.max_upload_bytes)
-            response = await call_next(request)
+                with upload_slot(request):
+                    response = await call_next(request)
+            else:
+                response = await call_next(request)
         except VaultoraError as exc:
             response = error_response(exc)
         except Exception:

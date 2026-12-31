@@ -11,6 +11,7 @@ services:
       S3_SECRET_KEY: ${S3_SECRET_KEY:?run the init command first}
       S3_BUCKET: vaultora-files
       MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-10485760}
+      MAX_PARALLEL_UPLOADS: 5
     ports:
       - "${VAULTORA_BIND:-127.0.0.1}:${VAULTORA_PORT:-8080}:8000"
     networks: [edge, backend]
@@ -29,6 +30,7 @@ services:
       start_period: 30s
       start_interval: 1s
     read_only: true
+    # Uploads wait here before they are stored: 5 uploads x 10 MiB, plus a margin.
     tmpfs: ["/tmp:size=64m"]
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

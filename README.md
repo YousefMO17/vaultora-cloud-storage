@@ -69,7 +69,7 @@ Every response carries `X-Request-ID`. Interactive documentation is at `/docs`.
 
 ## Tests
 
-47 automated tests run on every push: 24 unit, 18 integration against real PostgreSQL and RustFS containers, and 5 in a real browser. They include stopping the database and the object store while the system is in use. See [test evidence](docs/evidence/milestone-01.md) for what was run, where, and what is not covered.
+50 automated tests run on every push: 26 unit, 19 integration against real PostgreSQL and RustFS containers, and 5 in a real browser. They include stopping the database and the object store while the system is in use. See [test evidence](docs/evidence/milestone-01.md) for what was run, where, and what is not covered.
 
 ## Known limits
 
@@ -77,7 +77,7 @@ Every response carries `X-Request-ID`. Interactive documentation is at `/docs`.
 - **No sign-in.** Anyone who can open the page can read every file, which is why it listens on `127.0.0.1` only.
 - **A retried upload creates a second file.** The API does not recognise repeats yet.
 - **An orphaned object is possible** if the database is unreachable right after the bytes are stored. It is logged, not cleaned up.
-- **10 MiB per file.** Large and resumable uploads are milestone 02.
+- **10 MiB per file, five uploads at a time.** Large and resumable uploads are milestone 02.
 
 ## Roadmap
 

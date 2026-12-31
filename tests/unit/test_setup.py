@@ -27,9 +27,10 @@ def test_settings_name_every_missing_variable():
 
 
 @pytest.mark.parametrize("value", ["0", "-1"])
-def test_settings_reject_a_useless_upload_limit(value):
-    with pytest.raises(RuntimeError, match="MAX_UPLOAD_BYTES"):
-        load_settings(COMPLETE | {"MAX_UPLOAD_BYTES": value})
+@pytest.mark.parametrize("name", ["MAX_UPLOAD_BYTES", "MAX_PARALLEL_UPLOADS"])
+def test_settings_reject_useless_limits(name, value):
+    with pytest.raises(RuntimeError, match=name):
+        load_settings(COMPLETE | {name: value})
 
 
 def test_init_replaces_every_placeholder_and_keeps_an_existing_env(tmp_path):

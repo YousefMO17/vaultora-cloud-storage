@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+import socket
+import time
 import uuid
 
 import pytest
@@ -55,6 +57,28 @@ def test_oversized_upload_is_refused_and_leaves_nothing_behind(lab):
         assert response.json()["error"]["code"] == "upload_too_large"
     assert lab.sql("SELECT count(*) FROM files") == rows
     assert lab.object_keys() == objects
+
+
+def test_extra_parallel_uploads_are_asked_to_wait(lab):
+    """Regression: a full /tmp was once reported as a mistake in the client's request."""
+    head = (
+        "POST /api/files HTTP/1.1\r\nHost: lab\r\nContent-Length: 1000\r\n"
+        "Content-Type: multipart/form-data; boundary=x\r\n\r\n--x\r\n"
+    )
+    unfinished = [socket.create_connection(("127.0.0.1", lab.port)) for _ in range(5)]
+    try:
+        for connection in unfinished:
+            connection.sendall(head.encode())
+        time.sleep(1)
+        busy = lab.upload("sixth.txt", b"x")
+        assert busy.status_code == 503
+        assert busy.json()["error"]["code"] == "server_busy"
+        assert lab.http.get("/api/files").status_code == 200
+    finally:
+        for connection in unfinished:
+            connection.close()
+    time.sleep(1)
+    assert lab.upload("sixth.txt", b"x").status_code == 201
 
 
 def test_upload_without_a_length_is_refused(lab):

@@ -13,6 +13,7 @@ class Settings:
     s3_secret_key: str
     s3_bucket: str
     max_upload_bytes: int
+    max_parallel_uploads: int
 
 
 def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
@@ -25,6 +26,9 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
     max_upload_bytes = int(env.get("MAX_UPLOAD_BYTES", "10485760"))
     if max_upload_bytes <= 0:
         raise RuntimeError("MAX_UPLOAD_BYTES must be a positive number of bytes")
+    max_parallel_uploads = int(env.get("MAX_PARALLEL_UPLOADS", "5"))
+    if max_parallel_uploads <= 0:
+        raise RuntimeError("MAX_PARALLEL_UPLOADS must be a positive number")
 
     return Settings(
         database_url=env["DATABASE_URL"],
@@ -33,4 +37,5 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         s3_secret_key=env["S3_SECRET_KEY"],
         s3_bucket=env["S3_BUCKET"],
         max_upload_bytes=max_upload_bytes,
+        max_parallel_uploads=max_parallel_uploads,
     )
