@@ -14,7 +14,7 @@ Recorded on 2026-12-31. Identifiers and file contents are synthetic. The evidenc
 
 ## Result
 
-Local run: **LOCALRESULT** (six parallel workers, each test file on its own disposable stack). The same suite runs in [GitHub Actions](https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml) on every push.
+Local run: **214 passed in 154.41 seconds** (four parallel workers, each test file on its own disposable stack). The same suite runs in [GitHub Actions](https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml) on every push.
 
 | File | Tests | What it proves |
 |---|---|---|
@@ -112,7 +112,16 @@ With 200,000 rows that had no object at all, the check took 1.9 seconds and its 
 
 ## A fresh clone
 
-FRESHCLONE
+The repository was cloned from GitHub into an empty folder, and the steps of the README were followed.
+
+| Step | Observed |
+|---|---|
+| `init`, then `start` | All services healthy 10 seconds after `start`. The base images were already on the machine |
+| Folder and upload | `School`, then `notes.txt` inside it with the expected SHA-256 |
+| `migrations` | Four migrations applied |
+| `check` | 1 file, 1 object, no problem, exit code 0 |
+| `down`, then `start` | The file is still in its folder |
+| `test` | The 214 tests above |
 
 ## Demo recording
 
