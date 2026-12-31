@@ -93,6 +93,10 @@ A lab of version 0.4 received a file with two versions, a file in the trash and 
 | A new device | Received everything |
 | `check --read` | 5 contents, 5 objects, no problem |
 
+## Fresh installation
+
+The repository was cloned from GitHub into an empty folder and started with the commands of the README, under its own project name and port. One device sent a small file and a file of 33 MiB in five parts, a second device received both, and `compare` found no difference. The project and its volumes were then removed.
+
 ## Memory
 
 During the measurements above: API 75 MiB, worker 67 MiB, RustFS 59 MiB, PostgreSQL 190 MiB. The database had just handled 200,000 synthetic rows.
@@ -104,4 +108,4 @@ During the measurements above: API 75 MiB, worker 67 MiB, RustFS 59 MiB, Postgre
 - A sudden power loss of the machine.
 - Firefox and Safari. Only Chromium browsers were used.
 - A device folder with more than 500 files.
-- Files over 11 MB sent by a device.
+- Files over 33 MiB sent by a device.
