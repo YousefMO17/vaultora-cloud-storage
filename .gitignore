@@ -15,6 +15,7 @@ __pycache__/
 /tmp/
 /.milestones/
 /fixtures/
+/devices/
 /test-results/
 
 # Private learning material must never enter this repository.

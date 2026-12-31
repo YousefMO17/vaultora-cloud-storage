@@ -244,7 +244,7 @@ class Device:
                 synced = waiting.pop(circle[0])
                 aside = f"{synced.path}.{uuid4().hex[:8]}"
                 self._try(synced.path, self._move, synced, aside, local)
-                moved = self._state.synced("file")[synced.id]
+                moved = self._state.synced_as(synced.id)
                 if moved.path == aside:
                     waiting[synced.id] = moved
 
@@ -265,8 +265,7 @@ class Device:
     def _update(self, here: Placed, local: Local) -> None:
         """Bring the content of one file up to date, unless the user has changed it here."""
         item, path = here.item, here.path
-        synced = self._state.synced("file").get(item.id)
-        owner = next((s for s in self._state.synced("file").values() if s.path == path), None)
+        synced, owner = self._state.synced_as(item.id), self._state.synced_at(path)
         if path in local.busy or (synced and synced.path != path) or (owner and owner != synced):
             return
         if synced and synced.version == item.version:
@@ -339,9 +338,9 @@ class Device:
         """The server's id of a folder on this disk. Creates it there if it is new."""
         if not path:
             return None
-        for folder in self._state.synced("folder").values():
-            if folder.path == path:
-                return folder.id
+        known = self._state.synced_at(path)
+        if known and known.kind == "folder":
+            return known.id
         parent, _, name = path.rpartition("/")
         made = self._api.create_folder(name, self._folder_id(parent))
         self._state.save_synced(Synced(made["id"], "folder", path))
@@ -350,9 +349,9 @@ class Device:
 
     def _gone(self, synced: Synced, fresh: set[str], local: Local) -> None:
         """Missing here. The same content under a new name means: renamed, not deleted."""
-        same = [path for path in sorted(fresh) if local.files[path].sha256 == synced.sha256]
         name = synced.path.rpartition("/")[2]
-        same.sort(key=lambda path: path.rpartition("/")[2] != name)
+        same = [path for path in fresh if local.files[path].sha256 == synced.sha256]
+        same.sort(key=lambda path: (path.rpartition("/")[2] != name, path))
         try:
             if same and synced.size:
                 folder, _, new_name = same[0].rpartition("/")

@@ -3,7 +3,7 @@
 import pytest
 
 from device.disk import name_problem, scan
-from device.engine import place
+from device.engine import Device, place
 from device.state import Pending, Remote, State, Synced
 
 
@@ -72,4 +72,44 @@ def test_state_survives_a_restart_and_a_crash_in_the_middle(tmp_path):
     state = State(tmp_path)
     assert state.pending == Pending("a.txt", "0" * 64, "operation")
     assert (state.remote(), state.note("cursor")) == ([], None)
+    state.close()
+
+
+def test_memory_and_file_say_the_same(tmp_path):
+    state = State(tmp_path)
+    for item in (
+        Synced("1", "file", "a.txt"), Synced("2", "file", "b.txt"),
+        Synced("1", "file", "c.txt"), Synced("2", "file", "c.txt"),
+    ):  # fmt: skip
+        state.save_synced(item)
+    state.save_synced(Synced("3", "folder", "X"))
+    with pytest.raises(ZeroDivisionError), state.together():
+        state.drop_synced("3")
+        raise ZeroDivisionError
+    for _ in range(2):
+        assert set(state.synced("file")) == {"2"}
+        assert state.synced_as("1") is None and state.synced_at("a.txt") is None
+        assert (state.synced_at("c.txt").id, state.synced_at("X").id) == ("2", "3")
+        state.close()
+        state = State(tmp_path)
+    state.close()
+
+
+def test_a_quiet_round_does_not_ask_the_file_again_for_every_item(tmp_path):
+    """500 files once took 1.3 seconds, because each of them read the whole table."""
+
+    class NothingNew:
+        def changes(self, cursor):
+            return {"items": [], "cursor": "same", "more": False}
+
+    state = State(tmp_path)
+    for n in range(300):
+        (tmp_path / f"{n}.txt").write_bytes(b"x")
+        seen = (tmp_path / f"{n}.txt").stat().st_mtime_ns
+        state.save_remote(Remote(str(n), "file", None, f"{n}.txt", 1, 1, "hash"))
+        state.save_synced(Synced(str(n), "file", f"{n}.txt", 1, 1, "hash", seen))
+    statements = []
+    state._db.set_trace_callback(statements.append)
+    assert Device(tmp_path, NothingNew(), state, print).sync() == 0
+    assert len(statements) < 10
     state.close()

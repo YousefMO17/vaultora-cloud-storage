@@ -76,6 +76,12 @@ class State:
             self._db.close()
             raise InUse(f"Another process is syncing {root}.") from exc
         self._db.executescript(SCHEMA)
+        self._load()
+
+    def _load(self) -> None:
+        """Keep the agreements in memory as well. Every round asks about every file."""
+        self._synced = {row[0]: Synced(*row) for row in self._db.execute("SELECT * FROM synced")}
+        self._at = {item.path: item for item in self._synced.values()}
 
     def close(self) -> None:
         self._db.close()
@@ -88,6 +94,7 @@ class State:
             yield
         except BaseException:
             self._db.execute("ROLLBACK")
+            self._load()
             raise
         self._db.execute("COMMIT")
 
@@ -126,18 +133,30 @@ class State:
     # What both sides agreed on
 
     def synced(self, kind: str) -> dict[str, Synced]:
-        rows = self._db.execute("SELECT * FROM synced WHERE kind = ?", (kind,))
-        return {row[0]: Synced(*row) for row in rows}
+        return {id_: item for id_, item in self._synced.items() if item.kind == kind}
+
+    def synced_as(self, item_id: str) -> Synced | None:
+        return self._synced.get(item_id)
+
+    def synced_at(self, path: str) -> Synced | None:
+        return self._at.get(path)
 
     def save_synced(self, item: Synced) -> None:
-        # One path holds one item. An older claim to it is over.
-        self._db.execute("DELETE FROM synced WHERE path = ? AND id <> ?", (item.path, item.id))
+        before = self._at.get(item.path)
+        if before and before.id != item.id:
+            self.drop_synced(before.id)  # One path holds one item. An older claim is over.
         self._db.execute(
             "INSERT OR REPLACE INTO synced VALUES (?, ?, ?, ?, ?, ?, ?)", tuple(vars(item).values())
         )
+        if old := self._synced.get(item.id):
+            del self._at[old.path]
+        self._synced[item.id] = self._at[item.path] = item
 
     def drop_synced(self, item_id: str) -> None:
-        self._db.execute("DELETE FROM synced WHERE id = ?", (item_id,))
+        item = self._synced.pop(item_id, None)
+        if item:
+            del self._at[item.path]
+            self._db.execute("DELETE FROM synced WHERE id = ?", (item_id,))
 
     def start_over(self) -> None:
         """Forget every agreement. The files on the disk stay and are compared again."""
@@ -145,3 +164,4 @@ class State:
             self._db.execute("DELETE FROM remote")
             self._db.execute("DELETE FROM synced")
             self.set_note("cursor", None)
+        self._load()
