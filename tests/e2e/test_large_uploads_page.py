@@ -68,7 +68,8 @@ def test_resume_after_a_reload_sends_only_the_missing_parts(page, lab, video):
     assert sorted(sent) == ["3", "4"]
     stored = lab.http.get("/api/files").json()[0]
     assert stored["sha256"] == sha(video.read_bytes())
-    received = f"SELECT bytes_received FROM uploads WHERE id = '{stored['id']}'"
+    key = lab.key_of(stored["id"])
+    received = f"SELECT bytes_received FROM uploads WHERE 'files/' || id = '{key}'"
     assert lab.sql(received) == str(SIZE)
     expect(page.get_by_text("Unfinished uploads")).to_be_hidden()
 

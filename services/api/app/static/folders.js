@@ -1,7 +1,7 @@
 // Which folder is open, what it holds, and the two dialogs that change it.
 
-import { request, sendJson } from "./api.js";
-import { $, button, showMessage } from "./ui.js";
+import { ApiError, request, sendJson } from "./api.js";
+import { $, askYes, button, showMessage } from "./ui.js";
 
 const TOP = { id: null, name: "My files" };
 
@@ -92,10 +92,9 @@ export function askFolder(title) {
 }
 
 // Runs one change, says what happened, and always redraws the list.
-async function change(action, done, refresh) {
+async function change(action, refresh) {
   try {
-    await action();
-    showMessage(done, "good");
+    showMessage(await action(), "good");
   } catch (error) {
     showMessage(error.message, "bad");
   }
@@ -106,38 +105,48 @@ export async function createFolder(refresh) {
   const name = await askName("New folder");
   if (name === null) return;
   const parent_id = openFolderId();
-  await change(
-    () => sendJson("POST", "/api/folders", { name, parent_id }),
-    `Created the folder ${name.trim()}.`,
-    refresh,
-  );
+  await change(async () => {
+    await sendJson("POST", "/api/folders", { name, parent_id });
+    return `Created the folder ${name.trim()}.`;
+  }, refresh);
 }
 
 export async function rename(kind, item, currentName, refresh) {
   const name = await askName(`Rename ${currentName}`, currentName);
   if (name === null) return;
-  await change(
-    () => sendJson("PATCH", `/api/${kind}/${item.id}`, { name }),
-    `Renamed ${currentName} to ${name.trim()}.`,
-    refresh,
-  );
+  await change(async () => {
+    await sendJson("PATCH", `/api/${kind}/${item.id}`, { name });
+    return `Renamed ${currentName} to ${name.trim()}.`;
+  }, refresh);
 }
 
 export async function move(kind, item, currentName, refresh) {
   const target = await askFolder(`Move ${currentName} to`);
   if (!target) return;
   const field = kind === "folders" ? "parent_id" : "folder_id";
-  await change(
-    () => sendJson("PATCH", `/api/${kind}/${item.id}`, { [field]: target.id }),
-    `Moved ${currentName} to ${target.name}.`,
-    refresh,
-  );
+  await change(async () => {
+    await sendJson("PATCH", `/api/${kind}/${item.id}`, { [field]: target.id });
+    return `Moved ${currentName} to ${target.name}.`;
+  }, refresh);
 }
 
+// An empty folder goes at once. A full one goes after a question, its files into the trash.
 export async function deleteFolder(folder, refresh) {
-  await change(
-    () => request("DELETE", `/api/folders/${folder.id}`),
-    `Deleted the empty folder ${folder.name}.`,
-    refresh,
-  );
+  const path = `/api/folders/${folder.id}`;
+  await change(async () => {
+    try {
+      await request("DELETE", path);
+    } catch (error) {
+      if (!(error instanceof ApiError) || error.code !== "folder_not_empty") throw error;
+      const sure = await askYes(
+        `Delete ${folder.name} and everything in it?`,
+        "Its files move to the trash, also those in deeper folders.",
+        "Delete folder",
+      );
+      if (!sure) return `Kept ${folder.name}.`;
+      await request("DELETE", `${path}?with_contents=true`);
+      return `Deleted ${folder.name}. Its files are in the trash.`;
+    }
+    return `Deleted the empty folder ${folder.name}.`;
+  }, refresh);
 }

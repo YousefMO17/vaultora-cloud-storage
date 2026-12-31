@@ -15,6 +15,18 @@ export function button(text, onClick) {
   return element;
 }
 
+// Asks before something that cannot be undone. Closing the dialog in any other way means no.
+export function askYes(title, text, action) {
+  $("ask-title").textContent = title;
+  $("ask-text").textContent = text;
+  $("ask-yes").textContent = action;
+  $("ask-dialog").returnValue = "";
+  $("ask-dialog").showModal();
+  return new Promise((resolve) => {
+    $("ask-dialog").onclose = () => resolve($("ask-dialog").returnValue === "yes");
+  });
+}
+
 export function readableSize(bytes) {
   if (bytes < 1024) return `${bytes} B`;
   const units = ["KiB", "MiB", "GiB"];

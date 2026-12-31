@@ -2,6 +2,7 @@ import { request, sha256 } from "./api.js";
 import {
   createFolder, deleteFolder, drawPath, listPath, move, openFolder, openFolderId, rename,
 } from "./folders.js";
+import { showTrash, showVersions, trashFile } from "./history.js";
 import { finishUpload, isSameFile, sendMissingParts, startUpload } from "./transfer.js";
 import { $, button, readableSize, showMessage } from "./ui.js";
 
@@ -24,8 +25,8 @@ function fileRow(file) {
   download.href = `/api/files/${file.id}/content`;
   download.textContent = "Download";
 
-  const added = new Date(file.created_at).toLocaleString("en-GB");
-  for (const content of [file.original_name, readableSize(file.size_bytes), hash, added]) {
+  const changed = new Date(file.changed_at).toLocaleString("en-GB");
+  for (const content of [file.original_name, readableSize(file.size_bytes), hash, changed]) {
     row.insertCell().append(content);
   }
   row.insertCell().append(
@@ -33,6 +34,8 @@ function fileRow(file) {
     button("Verify", () => verifyFile(file)),
     button("Rename", () => rename("files", file, file.original_name, refreshFiles)),
     button("Move", () => move("files", file, file.original_name, refreshFiles)),
+    button(`Version ${file.version}`, () => showVersions(file, refreshFiles)),
+    button("Delete", () => trashFile(file, refreshFiles)),
   );
   return row;
 }
@@ -122,7 +125,12 @@ async function uploadSmall(file, folderId) {
   const localHash = await sha256(file);
   const stored = await (await request("POST", listPath("files", folderId), { body: form })).json();
   if (stored.sha256 !== localHash) throw new Error("The server received different bytes.");
-  showMessage(`Uploaded ${stored.original_name}: ${stored.size_bytes} bytes, SHA-256 matches.`, "good");
+  showMessage(`Uploaded ${stored.original_name}${asVersion(stored)}: ${stored.size_bytes} bytes, SHA-256 matches.`, "good");
+}
+
+// The same name in the same folder is not a second file. Say so, or it looks like a loss.
+function asVersion(stored) {
+  return stored.version > 1 ? ` as version ${stored.version}` : "";
 }
 
 async function uploadLarge(file, upload) {
@@ -140,9 +148,9 @@ async function uploadLarge(file, upload) {
       },
     });
     showMessage(`All parts arrived. Checking the stored bytes of ${file.name}…`, "");
-    await finishUpload(upload, signal);
+    const stored = await finishUpload(upload, signal);
     showMessage(
-      `Uploaded ${file.name}: ${upload.part_count} parts verified, ${alreadyStored} already stored, ` +
+      `Uploaded ${file.name}${asVersion(stored)}: ${upload.part_count} parts verified, ${alreadyStored} already stored, ` +
         `${sentBytes} bytes sent now.`,
       "good",
     );
@@ -258,6 +266,7 @@ async function verifyFile(file) {
 $("upload-form").addEventListener("submit", submitUpload);
 $("pause-button").addEventListener("click", () => active?.controller.abort("pause"));
 $("new-folder").addEventListener("click", () => createFolder(refreshFiles));
+$("open-trash").addEventListener("click", () => showTrash(refreshFiles));
 $("owner").addEventListener("change", switchOwner);
 addEventListener("hashchange", refreshFiles);
 refreshOwners();

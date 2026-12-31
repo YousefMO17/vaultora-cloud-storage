@@ -40,13 +40,16 @@
       <h2 id="files-title">Stored files</h2>
       <div class="bar">
         <nav aria-label="Folder path"><ol id="folder-path"></ol></nav>
-        <button id="new-folder" type="button">New folder</button>
+        <div class="actions">
+          <button id="new-folder" type="button">New folder</button>
+          <button id="open-trash" type="button">Trash</button>
+        </div>
       </div>
       <p id="files-note">Loading files…</p>
       <div class="table-scroll">
         <table id="files" hidden>
           <thead>
-            <tr><th>Name</th><th>Size</th><th>SHA-256</th><th>Added</th><th>Actions</th></tr>
+            <tr><th>Name</th><th>Size</th><th>SHA-256</th><th>Changed</th><th>Actions</th></tr>
           </thead>
           <tbody id="folder-rows"></tbody>
           <tbody id="file-rows"></tbody>
@@ -82,6 +85,35 @@
       <div id="move-rows"></div>
       <button id="move-confirm" value="move" class="primary">Move here</button>
       <button value="cancel">Cancel</button>
+    </form>
+  </dialog>
+
+  <dialog id="versions-dialog" class="wide" aria-labelledby="versions-title">
+    <form method="dialog">
+      <h2 id="versions-title"></h2>
+      <p id="versions-note"></p>
+      <ul id="versions-rows" class="lines"></ul>
+      <button id="versions-more" type="button" hidden>Show older versions</button>
+      <button value="close">Close</button>
+    </form>
+  </dialog>
+
+  <dialog id="trash-dialog" class="wide" aria-labelledby="trash-title">
+    <form method="dialog">
+      <h2 id="trash-title">Trash</h2>
+      <p id="trash-note"></p>
+      <ul id="trash-rows" class="lines"></ul>
+      <button id="trash-more" type="button" hidden>Show more deleted files</button>
+      <button value="close">Close</button>
+    </form>
+  </dialog>
+
+  <dialog id="ask-dialog" aria-labelledby="ask-title">
+    <form method="dialog">
+      <h2 id="ask-title"></h2>
+      <p id="ask-text"></p>
+      <button id="ask-yes" value="yes" class="primary"></button>
+      <button value="cancel" autofocus>Cancel</button>
     </form>
   </dialog>
 

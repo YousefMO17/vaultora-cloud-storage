@@ -66,26 +66,24 @@ def test_cancelling_a_dialog_changes_nothing(page):
     expect(page.get_by_text("Never")).to_have_count(0)
 
 
-def test_a_full_folder_explains_why_it_stays(page, lab):
+def test_a_full_folder_goes_only_after_a_question(page, lab):
     folder = lab.new_folder("Full")
     lab.upload("inside.txt", b"x", folder["id"])
     page.reload()
     page.get_by_role("row", name="Open folder Full").get_by_role("button", name="Delete").click()
-    expect(page.locator("#message")).to_have_text("The folder is not empty.")
-    expect(page.get_by_role("row", name="Open folder Full")).to_be_visible()
+    expect(page.locator("#ask-title")).to_have_text("Delete Full and everything in it?")
+    page.keyboard.press("Escape")
+    expect(page.locator("#message")).to_have_text("Kept Full.")
+    row = page.get_by_role("row", name="Open folder Full")
+    row.get_by_role("button", name="Delete").click()
+    page.get_by_role("button", name="Delete folder").click()
+    expect(page.locator("#message")).to_have_text("Deleted Full. Its files are in the trash.")
+    expect(row).to_have_count(0)
 
 
 def test_show_more_adds_the_next_page(page, lab):
     folder = lab.new_folder("Crowded")["id"]
-    lab.sql(
-        f"""
-        INSERT INTO files (id, owner_id, folder_id, original_name, object_key, size_bytes, sha256,
-                           content_type)
-        SELECT gen_random_uuid(), '00000000-0000-4000-8000-000000000001', '{folder}', 'file ' || n,
-               'synthetic/' || n, 1, repeat('0', 64), 'text/plain'
-        FROM generate_series(1, 130) AS n
-        """
-    )
+    lab.fill([folder], 130)
     page.goto(f"{lab.url}/#folder={folder}")
     expect(page.locator("#file-rows tr")).to_have_count(100)
     page.get_by_role("button", name="Show more files").click()

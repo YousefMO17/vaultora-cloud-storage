@@ -76,6 +76,11 @@ progress { flex: 1 1 240px; height: 14px; accent-color: var(--teal); }
 dialog { width: min(440px, calc(100% - 32px)); padding: 20px; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; }
 dialog::backdrop { background: rgb(22 48 47 / 45%); }
 dialog h2, dialog p, #name-input, #move-rows { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; }
+.wide { width: min(720px, calc(100% - 32px)); }
+.lines { flex: 1 1 100%; margin: 0; padding: 0; list-style: none; max-height: 320px; overflow-y: auto; }
+.lines li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--line); }
+.lines span { flex: 1 1 260px; overflow-wrap: anywhere; }
+#versions-note:empty, #trash-note:empty { display: none; }
 #move-rows { display: grid; gap: 6px; max-height: 240px; overflow-y: auto; }
 #move-rows button { text-align: left; }
 
@@ -87,7 +92,9 @@ th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--lin
 th { color: var(--muted); font-size: 0.85rem; font-weight: 600; }
 td:first-child { overflow-wrap: anywhere; min-width: 120px; }
 td:not(:first-child) { white-space: nowrap; }
-td:last-child { display: flex; gap: 8px; }
+td:last-child { display: flex; flex-wrap: wrap; gap: 6px; }
+td .button, td button { padding: 6px 10px; }
+.actions { display: flex; flex-wrap: wrap; gap: 10px; }
 code, dd { font-family: Consolas, monospace; }
 
 dl { margin: 0; display: grid; gap: 8px; }
