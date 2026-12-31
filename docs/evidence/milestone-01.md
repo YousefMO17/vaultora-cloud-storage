@@ -61,6 +61,22 @@ One run per row, files of about 10 MB, against a separate stack on the same lapt
 
 This shows that the limit holds. It is not a throughput benchmark.
 
+## A fresh clone
+
+The published repository was cloned into an empty folder and started by following the README, with Docker images already downloaded.
+
+| Step | Observed |
+|---|---|
+| `init`, then `start` | All three services healthy in 12 seconds |
+| Upload and download `notes.txt` | Identical SHA-256 |
+| `stop`, then `start` | The file is still readable |
+| `vaultora.ps1 test` | 50 passed in 67.44 seconds |
+| Copy both volumes while stopped, then restore them into a separate project | The restored copy lists and returns the same 13 bytes. The original kept running |
+
+## Demo recording
+
+[`vaultora-01-demo.mp4`](../media/vaultora-01-demo.mp4) records the real page in real time. The database is stopped and started with `docker compose` during the recording. The captions were added afterwards.
+
 ## Not covered
 
 - Sustained load and throughput. No performance claim is made.

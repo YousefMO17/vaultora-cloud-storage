@@ -7,6 +7,8 @@
 
 ![Vaultora after uploading and verifying notes.txt](docs/images/verified.png)
 
+**[Watch the 39-second demo](docs/media/vaultora-01-demo.mp4)**: upload, verify, a real database stop, and recovery.
+
 ## What works today
 
 - Upload, list and download through a web page or the HTTP API.
