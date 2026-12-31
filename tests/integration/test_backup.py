@@ -29,6 +29,7 @@ def test_a_backup_restores_files_versions_and_trash_elsewhere(lab, tmp_path):
     upload = lab.start_upload("half.bin", body)
     lab.put_part(upload, body, 1)
 
+    known = lab.http.get("/api/changes", params={"cursor": "now"}).json()["cursor"]
     target = tmp_path / "monday"
     saved = lab.backup("save", str(target))
     assert saved.returncode == 0, saved.stderr
@@ -51,6 +52,8 @@ def test_a_backup_restores_files_versions_and_trash_elsewhere(lab, tmp_path):
             assert copy.get(content, params={"version": 1}).content == b"first"
             assert [f["id"] for f in copy.get("/api/trash").json()] == [gone]
             assert copy.get("/api/uploads").json() == []  # Its parts are not in the backup.
+            # A device that has seen later changes must not believe that it is up to date.
+            assert copy.get("/api/changes", params={"cursor": known}).status_code == 410
         again = lab.backup("restore", str(target), *where)
         assert again.returncode != 0
         assert "already has data" in again.stderr

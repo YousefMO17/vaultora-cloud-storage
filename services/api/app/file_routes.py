@@ -5,7 +5,7 @@ from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
 
-from fastapi import APIRouter, File, Request, Response, UploadFile
+from fastapi import APIRouter, File, Header, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -52,9 +52,11 @@ def upload_file(
     owner: CurrentOwner,
     file: Annotated[UploadFile, File()],
     folder_id: UUID | None = None,
+    idempotency_key: Annotated[UUID | None, Header()] = None,
 ) -> FileOut:
+    """With an Idempotency-Key, sending the same request again is safe."""
     record = service(request).upload(
-        owner.id, folder_id, file.filename, file.content_type, file.file
+        owner.id, folder_id, file.filename, file.content_type, file.file, idempotency_key
     )
     return FileOut.model_validate(record)
 

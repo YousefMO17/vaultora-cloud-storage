@@ -11,6 +11,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .change_routes import router as change_router
 from .config import load_settings
 from .errors import DependencyUnavailable, VaultoraError
 from .file_routes import router as file_router
@@ -46,8 +47,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     log.info("shutdown_complete")
 
 
-app = FastAPI(title="Vaultora", version="0.4.0", lifespan=lifespan)
-for router in (file_router, folder_router, trash_router, upload_router):
+app = FastAPI(title="Vaultora", version="0.5.0", lifespan=lifespan)
+for router in (change_router, file_router, folder_router, trash_router, upload_router):
     app.include_router(router)
 
 

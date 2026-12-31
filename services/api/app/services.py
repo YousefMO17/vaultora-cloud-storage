@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from .changes import ChangeStore
 from .config import Settings
 from .database import Database
 from .files import FileService
@@ -26,6 +27,7 @@ class Services:
     files: FileService
     history: HistoryStore
     trash: TrashStore
+    changes: ChangeStore
     uploads: UploadService
     retention: Retention
 
@@ -47,6 +49,7 @@ def build_services(settings: Settings) -> Services:
         files=FileService(metadata, folders, objects, settings.max_upload_bytes),
         history=HistoryStore(database),
         trash=TrashStore(database),
+        changes=ChangeStore(database),
         uploads=UploadService(
             UploadStore(database),
             metadata,

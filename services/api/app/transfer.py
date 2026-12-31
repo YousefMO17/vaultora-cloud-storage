@@ -47,6 +47,12 @@ def close_unfinished_uploads(database: Database) -> int:
         ).rowcount
 
 
+def start_new_epoch(database: Database) -> None:
+    """Clients have seen changes that this copy does not know. Make them read everything again."""
+    with database.transaction() as conn:
+        conn.execute("UPDATE change_heads SET epoch = gen_random_uuid()")
+
+
 class Chunks:
     """Chunks with a read(size) and nothing else, so nobody tries to rewind the stream."""
 
@@ -80,6 +86,7 @@ def main() -> int:
     try:
         restored = import_objects(services.objects, sys.stdin.buffer)
         closed = close_unfinished_uploads(services.database)
+        start_new_epoch(services.database)
     finally:
         services.database.close()
     print(f"objects restored    {restored}", file=sys.stderr)

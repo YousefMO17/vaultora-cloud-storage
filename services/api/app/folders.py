@@ -39,7 +39,12 @@ def check_name(raw: str) -> str:
 
 
 def lock_tree(conn: psycopg.Connection, owner_id: UUID) -> None:
-    """Let one change of an owner's tree happen at a time, until the transaction ends."""
+    """Let one change of an owner's files and folders happen at a time, until the commit.
+
+    Everything that changes a file or a folder calls this FIRST. It keeps the tree free of
+    loops. It also keeps two writers from waiting for each other's rows forever, because
+    the triggers of the change feed end every change on one shared row per owner.
+    """
     conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(owner_id),))
 
 
@@ -61,6 +66,7 @@ class FolderStore:
     def create(self, owner_id: UUID, parent_id: UUID | None, raw_name: str) -> Folder:
         name = check_name(raw_name)
         with explained(), self._database.transaction() as conn:
+            lock_tree(conn, owner_id)
             folder = (
                 conn.cursor(row_factory=class_row(Folder))
                 .execute(

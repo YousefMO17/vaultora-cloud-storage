@@ -60,8 +60,12 @@ class FileService:
         raw_name: str | None,
         content_type: str | None,
         body: BinaryIO,
+        operation_id: UUID | None = None,
     ) -> FileRecord:
-        """Store bytes first, metadata second, so a listed file has its bytes."""
+        """Store bytes first, metadata second, so a listed file has its bytes.
+
+        A repeated operation id returns the first result and publishes nothing new.
+        """
         name = clean_name(raw_name)
         if folder_id is not None:
             self._folders.path(owner_id, folder_id)  # Refuse before storing any byte.
@@ -80,10 +84,15 @@ class FileService:
                 size_bytes=size,
                 sha256=sha256,
                 content_type=content_type or "application/octet-stream",
+                operation_id=operation_id,
             )
         except Exception:
             self._compensate(object_key)
             raise
+        if record.object_key != object_key:
+            log.info("operation_repeated", extra={"file_id": str(record.id)})
+            self._compensate(object_key)  # The first request has stored these bytes already.
+            return record
         log.info(
             "metadata_committed",
             extra={"file_id": str(record.id), "version": record.version, "object_key": object_key},

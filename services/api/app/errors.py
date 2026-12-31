@@ -71,6 +71,18 @@ class InvalidCursor(VaultoraError):
     code = "invalid_cursor"
 
 
+class CursorExpired(VaultoraError):
+    """The cursor was real once. The client has to read everything again."""
+
+    status = 410
+    code = "cursor_expired"
+
+
+class OperationNotFound(VaultoraError):
+    status = 404
+    code = "operation_not_found"
+
+
 class FolderNotFound(VaultoraError):
     """Also the answer for a folder of someone else: its existence is not our news to tell."""
 

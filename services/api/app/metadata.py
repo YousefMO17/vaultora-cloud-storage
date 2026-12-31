@@ -11,8 +11,15 @@ from psycopg import Connection
 from psycopg.rows import class_row
 
 from .database import Database
-from .errors import FileNotFound, FolderNotFound, InvalidCursor, NameTaken, VersionNotFound
-from .folders import equals
+from .errors import (
+    FileNotFound,
+    FolderNotFound,
+    InvalidCursor,
+    NameTaken,
+    OperationNotFound,
+    VersionNotFound,
+)
+from .folders import equals, lock_tree
 from .paging import Page, decode_cursor, make_page
 
 
@@ -77,7 +84,7 @@ def publish(
     """Make stored bytes visible: version 1 of a new file, or the next one of a known name.
 
     One statement decides which. Two uploads of the same name at the same moment
-    queue up on the row, and both end up in the history.
+    queue up on the lock, and both end up in the history.
     """
     file_id, number = conn.execute(
         """
@@ -143,10 +150,31 @@ class MetadataStore:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    def publish(self, **values) -> FileRecord:
-        """Publish in a transaction of its own."""
+    def publish(self, operation_id: UUID | None = None, **values) -> FileRecord:
+        """Publish in a transaction of its own, and at most once per operation id."""
+        owner_id = values["owner_id"]
         with explained(), self._database.transaction() as conn:
-            return publish(conn, **values)
+            lock_tree(conn, owner_id)  # A second copy of the same request waits here.
+            if operation_id and (done := _result_of(conn, owner_id, operation_id)):
+                return done
+            record = publish(conn, **values)
+            if operation_id:
+                conn.execute(
+                    """
+                    INSERT INTO operations (owner_id, id, file_id, version)
+                    VALUES (%s, %s, %s, %s)
+                    """,
+                    (owner_id, operation_id, record.id, record.version),
+                )
+            return record
+
+    def result_of(self, owner_id: UUID, operation_id: UUID) -> FileRecord:
+        """What an earlier request with this id has done."""
+        with self._database.transaction() as conn:
+            record = _result_of(conn, owner_id, operation_id)
+        if record is None:
+            raise OperationNotFound("No operation with this id was completed.")
+        return record
 
     def get(self, owner_id: UUID, file_id: UUID, version: int | None = None) -> FileRecord:
         """The current version, or an older one. Deleted files are not here, but in the trash."""
@@ -208,6 +236,7 @@ class MetadataStore:
         # Only the two names above can reach the statement. Values never do.
         assignments = ", ".join(f"{name} = %({name})s" for name in columns)
         with explained(), self._database.transaction() as conn:
+            lock_tree(conn, owner_id)
             changed = conn.execute(
                 f"""
                 UPDATE files SET {assignments}
@@ -248,6 +277,23 @@ class MetadataStore:
         """Prove that the files table answers, not only that the port is open."""
         with self._database.transaction() as conn:
             conn.execute("SELECT 1 FROM files LIMIT 1")
+
+
+def _result_of(conn: Connection, owner_id: UUID, operation_id: UUID) -> FileRecord | None:
+    """The version that this operation made, even when newer ones have replaced it."""
+    return (
+        files_cursor(conn)
+        .execute(
+            f"""
+            SELECT {COLUMNS} FROM operations o
+            JOIN files f ON f.id = o.file_id
+            JOIN versions v ON v.file_id = o.file_id AND v.number = o.version
+            WHERE o.owner_id = %s AND o.id = %s
+            """,  # noqa: S608
+            (owner_id, operation_id),
+        )
+        .fetchone()
+    )
 
 
 # Object keys that must not be touched: the bytes of versions, the bytes of uploads

@@ -41,7 +41,7 @@ class FakeMetadata:
         self.commits_anyway = False
         self.fail_ask = False
 
-    def publish(self, *, object_key, **values):
+    def publish(self, *, object_key, operation_id=None, **values):
         self.calls.append("publish")
         if self.publish_error is None or self.commits_anyway:
             now = datetime.now(UTC)

@@ -10,6 +10,7 @@ from psycopg.rows import class_row
 
 from .database import Database
 from .errors import AlreadyCurrent, FileNotFound, InvalidCursor, VersionNotFound
+from .folders import lock_tree
 from .metadata import FileRecord, add_version, read_file
 from .paging import Page, decode_cursor, make_page
 
@@ -57,7 +58,8 @@ class HistoryStore:
     def restore(self, owner_id: UUID, file_id: UUID, number: int) -> FileRecord:
         """Make old bytes current again as a NEW version. Nothing in between is lost."""
         with self._database.transaction() as conn:
-            # The lock keeps retention away: it cannot remove these bytes while we read them.
+            lock_tree(conn, owner_id)
+            # This second lock keeps retention away from the bytes while we read their row.
             current = _current_version(conn, owner_id, file_id, lock=True)
             if number == current:
                 raise AlreadyCurrent("This version is already the current one.")

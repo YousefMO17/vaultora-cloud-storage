@@ -11,6 +11,7 @@ from .objects import ObjectStore
 log = logging.getLogger("vaultora")
 
 BATCH = 500  # Rows per transaction. A long transaction would block other work.
+OPERATION_KEEP_DAYS = 30  # How long a client may take to ask whether its request was done.
 MOST_BATCHES = 10  # Per step and round. The rest waits, and the worker's heartbeat stays fresh.
 
 
@@ -55,6 +56,7 @@ class Retention:
         return {
             "versions_expired": self._repeat(self._expire_versions),
             "trash_expired": self._repeat(self._expire_trash),
+            "operations_expired": self._repeat(self._expire_operations),
             "objects_deleted": self._repeat(self._delete_objects),
         }
 
@@ -107,6 +109,19 @@ class Retention:
             ).fetchall()
             forget_files(conn, [row[0] for row in rows])
         return len(rows)
+
+    def _expire_operations(self) -> int:
+        with self._database.transaction() as conn:
+            return conn.execute(
+                """
+                DELETE FROM operations WHERE (owner_id, id) IN (
+                    SELECT owner_id, id FROM operations
+                    WHERE created_at < now() - make_interval(days => %s)
+                    ORDER BY created_at LIMIT %s
+                )
+                """,
+                (OPERATION_KEEP_DAYS, BATCH),
+            ).rowcount
 
     def _delete_objects(self) -> int:
         """Object first, note second. After a crash in between, deleting again is harmless."""
