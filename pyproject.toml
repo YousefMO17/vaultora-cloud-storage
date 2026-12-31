@@ -1,6 +1,6 @@
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["services/api", "scripts", "tests", "tests/e2e"]
+pythonpath = [".", "services/api", "scripts", "tests", "tests/e2e"]
 # Each test file starts its own isolated stack, so files can run side by side.
 addopts = "-ra --numprocesses=4 --dist=loadfile"
 
