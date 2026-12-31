@@ -105,3 +105,24 @@ def test_a_delete_button_does_not_delete_what_it_has_not_shown(page, lab):  # no
     expect(page.locator("#message")).to_have_text(
         "This file is at version 2 now. It was not deleted."
     )
+
+
+def test_a_name_in_the_previous_folder_does_not_count(page, lab):  # noqa: F811
+    """The user opens a folder and uploads before its list has arrived."""
+    outside = put(lab, "report.txt", b"outside", "new")
+    folder = lab.new_folder("Slow list")
+    page.reload()
+    expect(page.get_by_role("row", name="report.txt")).to_be_visible()
+    held = []
+    page.route(
+        f"**/api/files?folder_id={folder['id']}*",
+        lambda route: held.append(route) if route.request.method == "GET" else route.continue_(),
+    )
+    page.get_by_role("button", name="Open folder Slow list").click()
+    upload(page, "report.txt", b"inside")
+    expect(page.locator("#message")).to_have_text("Uploaded report.txt: 6 bytes, SHA-256 matches.")
+    assert lab.http.get(f"/api/files/{outside['id']}/content").content == b"outside"
+    inside = lab.http.get("/api/files", params={"folder_id": folder["id"]}).json()
+    assert [file["version"] for file in inside] == [1]
+    for route in held:
+        route.continue_()
