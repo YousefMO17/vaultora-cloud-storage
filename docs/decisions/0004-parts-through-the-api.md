@@ -22,6 +22,6 @@ Why 8 MiB: S3 allows no less than 5 MiB for any part but the last. With five par
 ## Consequences
 
 - Upload capacity is the API's capacity. On one laptop that is enough.
-- The API holds a part in memory, so the number of parallel parts is limited and slow senders are cut off after 60 seconds.
+- The API holds a part in memory, so the number of parallel parts is limited. A sender that stays silent for 60 seconds, or that averages less than 16 KiB per second, loses its place.
 
 The best argument against this choice: the API pays for bytes twice, in and out. Revisit when one API process cannot carry the traffic, or when the object store becomes reachable by browsers. The routes for starting and completing would stay the same.

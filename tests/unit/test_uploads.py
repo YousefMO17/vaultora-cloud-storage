@@ -1,12 +1,14 @@
 """Part arithmetic, hashing and the order of closing steps, without any container."""
 
+import asyncio
 import hashlib
 from dataclasses import replace
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from app.errors import DependencyUnavailable, UploadClosed, VerificationFailed
+from app.errors import DependencyUnavailable, ReceiveTimeout, UploadClosed, VerificationFailed
+from app.upload_routes import receive
 from app.upload_store import Part, UploadRecord
 from app.uploads import UploadService, digest_in_parts
 
@@ -144,3 +146,27 @@ def test_a_completing_upload_cannot_be_cancelled():
     with pytest.raises(UploadClosed):
         uploads.cancel(store.upload.id)
     assert "discard" not in calls
+
+
+class SlowRequest:
+    """Delivers one byte at a time, with the same pause before each."""
+
+    def __init__(self, size, pause):
+        self.headers, self.size, self.pause = {"content-length": str(size)}, size, pause
+
+    async def stream(self):
+        for _ in range(self.size):
+            await asyncio.sleep(self.pause)
+            yield b"x"
+
+
+def test_a_slow_sender_may_take_longer_than_the_silence_limit(monkeypatch):
+    """Regression: a part had to arrive within 60 seconds, so 1 Mbps could never finish."""
+    monkeypatch.setattr("app.upload_routes.SLOWEST_BYTES_PER_SECOND", 1)
+    body = asyncio.run(receive(SlowRequest(size=20, pause=0.02), 20, silence_seconds=0.2))
+    assert body == b"x" * 20
+
+
+def test_a_trickle_of_bytes_cannot_hold_a_place_for_ever():
+    with pytest.raises(ReceiveTimeout):
+        asyncio.run(receive(SlowRequest(size=1000, pause=0.02), 1000, silence_seconds=0.2))

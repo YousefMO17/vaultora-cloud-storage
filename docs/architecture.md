@@ -55,7 +55,7 @@ The API itself accepts up to 10 MiB in one request and up to 2 GiB in parts.
 - A listed file had its bytes accepted by the object store before it was listed. A large file was also read back and matched.
 - Repeating a part, a completion or a cancellation gives the same result as doing it once.
 - One upload becomes at most one file, even when several completions run at the same time.
-- A request holds at most one part in memory, and at most five uploads or parts are received at once.
+- A request holds at most one part in memory, and at most five uploads or parts are received at once. A silent sender gives its place back after 60 seconds.
 - The API's database role cannot delete a row or change a finished file.
 
 ## Not guaranteed

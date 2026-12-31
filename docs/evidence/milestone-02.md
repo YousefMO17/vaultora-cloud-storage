@@ -13,11 +13,11 @@ Recorded on 2026-12-31. Identifiers and file contents are synthetic. The [milest
 
 ## Result
 
-Local run: **113 passed in 84.87 seconds** (six parallel workers, each test file on its own disposable stack). The same suite runs in [GitHub Actions](https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml) on every push. The 50 tests of milestone 01 are still part of it.
+Local run: **115 passed in 87.14 seconds** (six parallel workers, each test file on its own disposable stack). The same suite runs in [GitHub Actions](https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml) on every push. The 50 tests of milestone 01 are still part of it.
 
 | File | Tests | What it proves |
 |---|---|---|
-| `tests/unit/test_uploads.py` | 32 | Part sizes, hashing in one pass, the order of completion and cancellation |
+| `tests/unit/test_uploads.py` | 34 | Part sizes, hashing in one pass, the order of completion and cancellation, slow and trickling senders |
 | `tests/integration/test_large_uploads.py` | 16 | Any order, repeats, parallel completion, damaged and wrong parts, limits, memory |
 | `tests/integration/test_interrupted_uploads.py` | 10 | API kill, cut and silent connections, store outage, lost parts, expiry, the worker |
 | `tests/e2e/test_large_uploads_page.py` | 4 | Reload and resume, the wrong file, a short failure, a server that disappears |
@@ -75,6 +75,15 @@ One run on the same laptop, with a script that sends three parts at a time.
 
 This shows that resuming and the memory limit work at this size. It is not a throughput benchmark.
 
+## A slow connection
+
+The browser's upload speed was limited to 168,750 bytes per second (1.35 Mbps), and `big.bin` was uploaded.
+
+| Version | Observed |
+|---|---|
+| 60 seconds allowed for a whole part | All three parts refused with `408` after 60 seconds. Nothing was stored |
+| 60 seconds of silence allowed (released) | The first three parts took 149 seconds each. The upload finished after 207 seconds, with no part sent twice |
+
 ## Cancel while the object store is down
 
 ```text
@@ -98,7 +107,7 @@ The published repository was cloned into an empty folder and started by followin
 | Upload `big.bin` in parts | SHA-256 equal to the original |
 | `stop`, then `up`; `down`, then `up` | The file and the two stored parts of an unfinished upload are still there |
 | Copy both volumes while stopped, restore them into a separate project | The restored copy returns the same file, and the unfinished upload was completed there. The original kept its own state |
-| `vaultora.ps1 test` | 113 passed in 98.66 seconds |
+| `vaultora.ps1 test` | 113 passed in 98.66 seconds. The two newest tests were added afterwards |
 
 ## Not covered
 

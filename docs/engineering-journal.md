@@ -1,6 +1,6 @@
 # Engineering journal
 
-Problems that actually happened while building Vaultora, in order. 1 to 6 belong to milestone 01, 7 to 10 to milestone 02.
+Problems that actually happened while building Vaultora, in order. 1 to 6 belong to milestone 01, 7 to 11 to milestone 02.
 
 ## 1. The object store said healthy while files were unreadable
 
@@ -71,3 +71,10 @@ Problems that actually happened while building Vaultora, in order. 1 to 6 belong
 - **Cause:** the list of uploads was drawn again only when the server answered, which it could not do.
 - **Fix:** the page keeps the last known list and draws it as "waiting for the server".
 - **Regression test:** `test_an_upload_can_continue_after_the_server_disappears`.
+
+## 11. A slow connection could never finish a large upload
+
+- **Symptom:** with the browser limited to 1.35 Mbps, the first three parts were all answered with `408` after exactly 60 seconds. Every retry would have ended the same way, so the upload could not make any progress.
+- **Cause:** 60 seconds was the limit for a whole part. Three parts of 8 MiB at the same time need about 3.4 Mbps to fit into that. The tests had only checked a sender that sends nothing.
+- **Fix:** the clock now measures silence, and every arriving piece restarts it. A second limit, based on an average of 16 KiB per second, still stops a sender that trickles.
+- **Regression tests:** `test_a_slow_sender_may_take_longer_than_the_silence_limit` and `test_a_trickle_of_bytes_cannot_hold_a_place_for_ever`.

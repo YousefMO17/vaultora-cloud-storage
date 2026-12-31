@@ -92,7 +92,7 @@ Every response carries `X-Request-ID`. Interactive documentation is at `/docs`.
 
 ## Tests
 
-113 automated tests run on every push: 59 unit, 45 integration against real PostgreSQL and RustFS containers, and 9 in a real browser. They kill the API during an upload, stop each store, cut connections and send damaged parts. See [test evidence](docs/evidence/milestone-02.md) for what was run, where, and what is not covered.
+115 automated tests run on every push: 61 unit, 45 integration against real PostgreSQL and RustFS containers, and 9 in a real browser. They kill the API during an upload, stop each store, cut connections and send damaged parts. See [test evidence](docs/evidence/milestone-02.md) for what was run, where, and what is not covered.
 
 ## Known limits
 
