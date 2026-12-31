@@ -1,0 +1,17 @@
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["services/api", "scripts", "tests"]
+# Each test file starts its own isolated stack, so files can run side by side.
+addopts = "-ra --numprocesses=3 --dist=loadfile"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "S"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests assert (S101), call the local docker command (S603, S607) and build SQL
+# from ids they created themselves (S608).
+"tests/**" = ["S101", "S603", "S607", "S608"]
