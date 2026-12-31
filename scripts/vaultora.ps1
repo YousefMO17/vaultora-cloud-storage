@@ -6,11 +6,11 @@
 #>
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('init', 'start', 'status', 'logs', 'test', 'stop', 'restart', 'down', 'cleanup', 'reset')]
+    [ValidateSet('init', 'start', 'status', 'logs', 'migrations', 'check', 'test', 'stop', 'restart', 'down', 'cleanup', 'reset')]
     [string]$Command,
 
     [Parameter(Position = 1)]
-    [ValidateSet('api', 'worker', 'db', 'objects')]
+    [ValidateSet('api', 'worker', 'migrate', 'db', 'objects')]
     [string]$Service
 )
 
@@ -37,6 +37,12 @@ switch ($Command) {
     }
     'status' { Invoke-Native docker compose ps --all }
     'logs' { Invoke-Native docker compose logs --tail 50 --timestamps @target }
+    'migrations' { Invoke-Native docker compose run --rm migrate python -m app.migrate --status }
+    'check' {
+        # Exit code 1 means "problems found", which is an answer and not a failure of the script.
+        docker compose exec -T worker python -m app.check
+        exit $LASTEXITCODE
+    }
     'test' {
         if (-not (Test-Path .venv)) {
             Invoke-Native python -m venv .venv
@@ -49,7 +55,7 @@ switch ($Command) {
     'down' { Invoke-Native docker compose down }
     'cleanup' { Invoke-Native docker compose exec -T worker python -m app.worker --once }
     'reset' {
-        Write-Warning 'This permanently deletes every file and row stored in THIS lab (volumes vaultora-m02_db-data and vaultora-m02_object-data).'
+        Write-Warning 'This permanently deletes every file and row stored in THIS lab (volumes vaultora-m03_db-data and vaultora-m03_object-data).'
         if ((Read-Host "Type DELETE VAULTORA DATA to continue") -cne 'DELETE VAULTORA DATA') {
             Write-Host 'Nothing was deleted.'
             return
