@@ -129,7 +129,7 @@ Without `folder_id` or `parent_id`, a request means the top level. Every respons
 
 ## Tests
 
-215 automated tests run on every push: 101 unit, 99 integration against real PostgreSQL and RustFS containers, and 15 in a real browser. They kill the API and the database in the middle of an upload, upgrade old databases, damage the stores on purpose and move two folders into each other at the same moment. See [test evidence](docs/evidence/milestone-03.md) for what was run, where, and what is not covered.
+252 automated tests run on every push: 101 unit, 132 integration against real PostgreSQL and RustFS containers, and 19 in a real browser. They kill the API and the database in the middle of an upload, upgrade old databases, save one name five times at the same moment, damage a backup on purpose and restore an undamaged one. See [test evidence](docs/evidence/milestone-04.md) for what was run, where, and what is not covered.
 
 ## Known limits
 
