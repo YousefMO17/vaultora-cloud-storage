@@ -1,0 +1,72 @@
+:root {
+  --ink: #16302f;
+  --muted: #56696a;
+  --teal: #0f4c4a;
+  --amber: #d9912b;
+  --paper: #f3f6f4;
+  --card: #ffffff;
+  --line: #d3dedb;
+  --bad: #a3261c;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--paper);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px max(20px, calc((100% - 960px) / 2));
+  background: var(--card);
+  border-bottom: 3px solid var(--teal);
+}
+h1 { margin: 0; font-size: 1.5rem; }
+#health { margin: 0 0 0 auto; color: var(--muted); }
+#health[data-state="bad"] { color: var(--bad); font-weight: 600; }
+
+main { max-width: 960px; margin: 0 auto; padding: 20px; display: grid; gap: 20px; }
+section {
+  min-width: 0;
+  padding: 20px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+h2 { margin: 0 0 14px; font-size: 1.1rem; }
+
+form { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+input[type="file"] { flex: 1 1 280px; padding: 10px; border: 1px dashed var(--muted); border-radius: 6px; }
+button, .button {
+  padding: 8px 14px;
+  font: inherit;
+  color: var(--teal);
+  background: transparent;
+  border: 1px solid var(--teal);
+  border-radius: 6px;
+  text-decoration: none;
+  cursor: pointer;
+}
+#upload-button { padding: 11px 22px; color: #fff; background: var(--teal); }
+button:disabled { opacity: 0.55; cursor: progress; }
+:focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
+
+#message { min-height: 1.5em; margin: 14px 0 0; overflow-wrap: anywhere; }
+#message[data-state="good"] { color: var(--teal); }
+#message[data-state="bad"] { color: var(--bad); }
+#empty { margin: 0; color: var(--muted); }
+
+.table-scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; }
+th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-size: 0.85rem; font-weight: 600; }
+td:first-child { overflow-wrap: anywhere; min-width: 120px; }
+td:last-child { display: flex; gap: 8px; }
+code, dd { font-family: Consolas, monospace; }
+
+dl { margin: 0; display: grid; gap: 8px; }
+dl div { display: grid; grid-template-columns: 110px 1fr; }
+dt { color: var(--muted); }
+dd { margin: 0; overflow-wrap: anywhere; }

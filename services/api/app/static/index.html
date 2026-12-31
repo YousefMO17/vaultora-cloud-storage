@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vaultora</title>
+  <link rel="icon" href="/static/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header>
+    <img src="/static/mark.svg" alt="" width="36" height="36">
+    <h1>Vaultora</h1>
+    <p id="health" role="status">Checking storage…</p>
+  </header>
+
+  <main>
+    <section aria-labelledby="upload-title">
+      <h2 id="upload-title">Upload a file</h2>
+      <form id="upload-form">
+        <input id="file-input" type="file" aria-label="File to upload" required>
+        <button id="upload-button" type="submit">Upload</button>
+      </form>
+      <p id="message" role="status" aria-live="polite"></p>
+    </section>
+
+    <section aria-labelledby="files-title">
+      <h2 id="files-title">Stored files</h2>
+      <p id="empty">No files yet. Upload one to start.</p>
+      <div class="table-scroll">
+        <table id="files" hidden>
+          <thead>
+            <tr><th>Name</th><th>Size</th><th>SHA-256</th><th>Added</th><th>Actions</th></tr>
+          </thead>
+          <tbody id="file-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section aria-labelledby="trace-title">
+      <h2 id="trace-title">Last request</h2>
+      <dl>
+        <div><dt>Request</dt><dd id="trace-request">None yet</dd></div>
+        <div><dt>Status</dt><dd id="trace-status">–</dd></div>
+        <div><dt>Request ID</dt><dd id="trace-id">–</dd></div>
+      </dl>
+    </section>
+  </main>
+
+  <script src="/static/app.js" type="module"></script>
+</body>
+</html>
