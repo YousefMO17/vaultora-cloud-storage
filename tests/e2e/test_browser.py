@@ -56,6 +56,30 @@ def test_file_name_is_shown_as_text_not_html(page):
     assert page.locator("#files img").count() == 0
 
 
+def test_database_outage_does_not_look_like_an_empty_vault(page, lab):
+    """Regression: the page once said "No files yet" when it could not read the list."""
+    lab.compose("stop", "db")
+    try:
+        page.reload()
+        expect(page.get_by_text("The file list is unavailable right now")).to_be_visible(
+            timeout=15000
+        )
+        expect(page.get_by_text("No files yet")).to_be_hidden()
+    finally:
+        lab.compose("start", "db")
+    lab.wait_until_ready()
+    page.reload()
+    expect(page.get_by_role("row", name="notes.txt")).to_be_visible()
+
+
+def test_actions_are_reachable_on_a_phone(page):
+    page.set_viewport_size({"width": 390, "height": 760})
+    expect(
+        page.get_by_role("row", name="notes.txt").get_by_role("button", name="Verify")
+    ).to_be_in_viewport(ratio=1)
+    page.set_viewport_size({"width": 1100, "height": 800})
+
+
 def test_outage_is_explained_and_the_page_recovers(page, lab):
     lab.compose("stop", "objects")
     try:

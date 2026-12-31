@@ -56,13 +56,14 @@ button:disabled { opacity: 0.55; cursor: progress; }
 #message { min-height: 1.5em; margin: 14px 0 0; overflow-wrap: anywhere; }
 #message[data-state="good"] { color: var(--teal); }
 #message[data-state="bad"] { color: var(--bad); }
-#empty { margin: 0; color: var(--muted); }
+#files-note { margin: 0; color: var(--muted); }
 
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 10px 8px; text-align: left; border-bottom: 1px solid var(--line); }
 th { color: var(--muted); font-size: 0.85rem; font-weight: 600; }
 td:first-child { overflow-wrap: anywhere; min-width: 120px; }
+td:not(:first-child) { white-space: nowrap; }
 td:last-child { display: flex; gap: 8px; }
 code, dd { font-family: Consolas, monospace; }
 
@@ -70,3 +71,9 @@ dl { margin: 0; display: grid; gap: 8px; }
 dl div { display: grid; grid-template-columns: 110px 1fr; }
 dt { color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  /* Keep name, size and actions. The hash and date need a wider screen. */
+  th:nth-child(3), td:nth-child(3), th:nth-child(4), td:nth-child(4) { display: none; }
+  td:last-child { flex-direction: column; text-align: center; }
+}

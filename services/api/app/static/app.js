@@ -49,12 +49,15 @@ function fileRow(file) {
 
 async function refreshFiles() {
   // Read the list quietly: "Last request" should keep showing the user's action.
-  const response = await fetch("/api/files");
-  if (!response.ok) throw new Error("The file list is unavailable. Try again shortly.");
-  const files = await response.json();
-  $("file-rows").replaceChildren(...files.map(fileRow));
-  $("files").hidden = files.length === 0;
-  $("empty").hidden = files.length > 0;
+  const response = await fetch("/api/files").catch(() => null);
+  const files = response?.ok ? await response.json() : null;
+  $("file-rows").replaceChildren(...(files ?? []).map(fileRow));
+  $("files").hidden = !files?.length;
+  // "Could not read the list" and "the list is empty" are different facts.
+  $("files-note").textContent = files
+    ? "No files yet. Upload one to start."
+    : "The file list is unavailable right now. Try again shortly.";
+  $("files-note").hidden = Boolean(files?.length);
 }
 
 async function refreshHealth() {
@@ -104,4 +107,4 @@ async function verifyFile(file) {
 
 $("upload-form").addEventListener("submit", uploadFile);
 refreshHealth();
-refreshFiles().catch((error) => showMessage(error.message, "bad"));
+refreshFiles();
