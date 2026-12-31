@@ -14,7 +14,7 @@ Recorded on 2026-12-31. Identifiers and file contents are synthetic. The evidenc
 
 ## Result
 
-Local run: **215 passed in LOCALTIME seconds** (four parallel workers, each test file on its own disposable stack). The same suite runs in [GitHub Actions](https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml) on every push.
+Local run: **215 passed in 155.73 seconds** (four parallel workers, each test file on its own disposable stack). The same suite runs in [GitHub Actions](https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml) on every push.
 
 | File | Tests | What it proves |
 |---|---|---|
