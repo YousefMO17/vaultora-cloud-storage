@@ -16,6 +16,8 @@ from .services import build_services
 
 log = logging.getLogger("vaultora")
 
+MOST_LISTED = 20  # Lines per problem. The counts above them are always complete.
+
 
 @dataclass
 class Report:
@@ -32,36 +34,41 @@ class Report:
 
 
 def compare(
+    before: dict[str, int | None],
     stored: Iterable[tuple[str, int, datetime]],
-    references: dict[str, int | None],
+    after: dict[str, int | None],
     orphans_before: datetime,
 ) -> Report:
-    """Pure comparison: no network and no clock, so every case is easy to test."""
-    report = Report(files=sum(size is not None for size in references.values()))
+    """Compare a listing of the store with the rows read before it and after it.
+
+    Bytes are written before their row. So a file known *before* the listing must
+    appear in it, and an object whose row is still absent *after* it has none.
+    Both stores keep working during the check, and neither rule needs them to stop.
+    """
+    report = Report(files=sum(size is not None for size in after.values()))
     seen = set()
     for key, size, changed_at in stored:
         report.objects += 1
         seen.add(key)
-        if key not in references:
+        if key not in after:
             if changed_at < orphans_before:
                 report.orphans.append(key)
             else:
                 report.recent += 1  # Its row may be on the way.
-        elif references[key] not in (None, size):
+        elif after[key] not in (None, size):
             report.wrong_size.append(key)
-    # An unfinished upload has no object yet, and that is normal.
-    report.missing = [k for k, size in references.items() if size is not None and k not in seen]
+    # An unfinished upload (size None) has no object yet, and that is normal.
+    report.missing = [
+        key for key, size in before.items() if size is not None and key not in seen and key in after
+    ]
     return report
 
 
 def check(metadata: MetadataStore, objects: ObjectStore, older_than: int) -> Report:
-    # Objects first, rows second. A file added in between then looks missing, and
-    # one direct question settles that. In the other order it would look orphaned.
-    stored = list(objects.stored())
     limit = datetime.now(UTC) - timedelta(seconds=older_than)
-    report = compare(stored, metadata.references(), limit)
-    report.missing = [key for key in report.missing if objects.size_of(key) is None]
-    return report
+    before = metadata.references()
+    stored = list(objects.stored())
+    return compare(before, stored, metadata.references(), limit)
 
 
 def remove_orphans(metadata: MetadataStore, objects: ObjectStore, keys: list[str]) -> int:
@@ -93,8 +100,11 @@ def main() -> int:
         print(f"orphaned objects        {len(report.orphans)}")
         print(f"too recent to judge     {report.recent}")
         for problem in ("missing", "wrong_size", "orphans"):
-            for key in getattr(report, problem):
+            keys = getattr(report, problem)
+            for key in keys[:MOST_LISTED]:
                 print(f"  {problem}: {key}")
+            if len(keys) > MOST_LISTED:
+                print(f"  {problem}: … and {len(keys) - MOST_LISTED} more")
         if options.remove_orphans:
             removed = remove_orphans(services.metadata, services.objects, report.orphans)
             print(f"orphans removed         {removed}")

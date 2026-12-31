@@ -1,7 +1,6 @@
 """Every way in which the two stores can disagree."""
 
 from datetime import UTC, datetime, timedelta
-from uuid import uuid4
 
 from app.check import check, compare, remove_orphans
 
@@ -10,12 +9,12 @@ OLD = NOW - timedelta(days=1)
 
 
 def problems(stored, references):
-    report = compare(stored, references, orphans_before=NOW - timedelta(hours=1))
+    report = compare(references, stored, references, orphans_before=NOW - timedelta(hours=1))
     return report.missing, report.wrong_size, report.orphans, report.recent
 
 
 def test_matching_stores_are_healthy():
-    report = compare([("a", 5, OLD)], {"a": 5}, NOW)
+    report = compare({"a": 5}, [("a", 5, OLD)], {"a": 5}, NOW)
     assert report.healthy
     assert (report.files, report.objects) == (1, 1)
 
@@ -39,40 +38,43 @@ def test_an_empty_file_counts_as_a_file():
     assert problems([], {"a": 0}) == (["a"], [], [], 0)
 
 
-class Store:
-    """An object arrives between listing the store and reading the rows."""
+def test_a_file_that_arrives_during_the_check_is_not_reported():
+    """Its object may be older than the end of the listing or newer. Both are fine."""
+    for listed in ([], [("new", 5, OLD)]):
+        assert compare({}, listed, {"new": 5}, NOW).healthy
 
-    def __init__(self, late):
-        self.late, self.deleted = late, []
+
+def test_a_file_that_leaves_during_the_check_is_not_missing():
+    assert compare({"gone": 5}, [], {}, NOW).healthy
+
+
+class Stores:
+    """Both stores at once. A new file is added while the objects are listed."""
+
+    def __init__(self):
+        self.rows, self.deleted = {"lost": 5}, []
+
+    def references(self):
+        return dict(self.rows)
+
+    def is_referenced(self, key):
+        return key in self.rows
 
     def stored(self):
-        return iter([])
-
-    def size_of(self, key):
-        return 5 if key == self.late else None
+        self.rows["late"] = 5
+        yield "orphan", 5, OLD
 
     def delete(self, key):
         self.deleted.append(key)
 
 
-class Rows:
-    def __init__(self, keys):
-        self.keys = keys
-
-    def references(self):
-        return dict.fromkeys(self.keys, 5)
-
-    def is_referenced(self, key):
-        return key in self.keys
-
-
-def test_a_file_added_during_the_check_is_not_reported_as_missing():
-    late, lost = str(uuid4()), str(uuid4())
-    report = check(Rows([late, lost]), Store(late), older_than=0)
-    assert report.missing == [lost]
+def test_the_check_reads_the_rows_on_both_sides_of_the_listing():
+    stores = Stores()
+    report = check(stores, stores, older_than=0)
+    assert (report.missing, report.orphans) == (["lost"], ["orphan"])
 
 
 def test_an_object_that_gained_a_row_since_the_check_is_kept():
-    store = Store(late=None)
-    assert remove_orphans(Rows(["kept"]), store, ["kept", "gone"]) == 1
-    assert store.deleted == ["gone"]
+    stores = Stores()
+    assert remove_orphans(stores, stores, ["lost", "orphan"]) == 1
+    assert stores.deleted == ["orphan"]
