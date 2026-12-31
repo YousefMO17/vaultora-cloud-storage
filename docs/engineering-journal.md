@@ -1,6 +1,6 @@
 # Engineering journal
 
-Problems that actually happened while building Vaultora, in order. 1 to 6 belong to milestone 01, 7 to 11 to milestone 02.
+Problems that actually happened while building Vaultora, in order. 1 to 6 belong to milestone 01, 7 to 11 to milestone 02, 12 and 13 to milestone 03.
 
 ## 1. The object store said healthy while files were unreadable
 
@@ -78,3 +78,18 @@ Problems that actually happened while building Vaultora, in order. 1 to 6 belong
 - **Cause:** 60 seconds was the limit for a whole part. Three parts of 8 MiB at the same time need about 3.4 Mbps to fit into that. The tests had only checked a sender that sends nothing.
 - **Fix:** the clock now measures silence, and every arriving piece restarts it. A second limit, based on an average of 16 KiB per second, still stops a sender that trickles.
 - **Regression tests:** `test_a_slow_sender_may_take_longer_than_the_silence_limit` and `test_a_trickle_of_bytes_cannot_hold_a_place_for_ever`.
+
+## 12. The consistency check never finished when much was missing
+
+- **Symptom:** the check was run on a database with 200,000 synthetic rows that had no objects. It printed nothing and was stopped after about three minutes.
+- **Cause:** a file can be uploaded while the objects are being listed, and then it looks missing. To settle that, the check asked the store about every missing file, one request each. That is fine for two files and useless in the one case where the check matters most: an empty or wrong store.
+- **Fix:** the rows are now read before *and* after the listing. Bytes are always written before their row, so a file known before the listing must appear in it. No question per file is needed. The same check then took 1.9 seconds.
+- **Regression tests:** `test_a_file_that_arrives_during_the_check_is_not_reported` and `test_the_check_reads_the_rows_on_both_sides_of_the_listing`. The timing itself is not asserted.
+
+## 13. A test expected an orphan that no longer appeared
+
+- **Symptom:** `test_database_outage_then_recovery` from milestone 01 failed. It stopped the database, uploaded a file and looked for the bytes that were left without a row. There were none.
+- **Cause:** a good change. The API now asks the database for the owner first, so an upload during an outage is refused before any byte is stored.
+- **Remaining gap:** the database can still die in the moment between the bytes and the row.
+- **Fix:** the old test now asserts that nothing is stored. A new test holds a lock on the table, waits until the bytes are stored, and kills the database at exactly that moment.
+- **Regression tests:** `test_database_crash_between_bytes_and_row_leaves_a_logged_orphan` and `test_the_orphan_of_a_database_outage_is_found_and_removed`.

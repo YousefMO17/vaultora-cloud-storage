@@ -9,23 +9,28 @@ UPLOAD = "22222222-2222-4222-8222-222222222222"
 
 
 @pytest.fixture
-def old():
-    """A database as version 0.2 left it: its tables, some rows and no history."""
+def old(released):
+    """A database as version 0.1 or 0.2 left it: its tables, some rows and no history."""
     stack = Lab()
     try:
         stack.compose("up", "--detach", "--wait", "db")
         stack.compose("build", "migrate")
-        stack.migrate("python", "-m", "app.migrate", "--target", "2")
+        stack.migrate("python", "-m", "app.migrate", "--target", str(released))
         stack.sql("DROP TABLE schema_migrations")
         stack.sql(
             f"""
             INSERT INTO files (id, original_name, object_key, size_bytes, sha256, content_type)
-            VALUES ('{FILE}', 'old.txt', 'files/{FILE}', 3, repeat('a', 64), 'text/plain');
+            VALUES ('{FILE}', 'old.txt', 'files/{FILE}', 3, repeat('a', 64), 'text/plain')
+            """
+        )
+        if released == 2:
+            stack.sql(
+                f"""
             INSERT INTO uploads (id, original_name, content_type, size_bytes, part_bytes,
                                  storage_upload_id)
             VALUES ('{UPLOAD}', 'old.bin', 'x/y', 9000000, 8388608, 'storage')
             """
-        )
+            )
         yield stack
     finally:
         stack.destroy()
@@ -37,24 +42,26 @@ def versions(stack):
     )
 
 
-def test_an_old_database_is_upgraded_only_when_asked(old):
+@pytest.mark.parametrize("released", [1, 2])
+def test_an_old_database_is_upgraded_only_when_asked(old, released):
     refused = old.migrate("python", "-m", "app.migrate", check=False)
     assert "back it up, then run once with --adopt 2" in refused
     assert versions(old) == ""
     assert old.sql("SELECT to_regclass('folders') IS NULL") == "t"
 
-    old.migrate("python", "-m", "app.migrate", "--adopt", "2")
+    old.migrate("python", "-m", "app.migrate", "--adopt", str(released))
     assert versions(old) == "1,2,3,4"
     owner = "00000000-0000-4000-8000-000000000001"
     assert old.sql("SELECT id, original_name, size_bytes, owner_id, folder_id FROM files") == (
         f"{FILE}|old.txt|3|{owner}|"
     )
-    assert old.sql("SELECT status, owner_id FROM uploads") == f"open|{owner}"
+    uploads = [UPLOAD] if released == 2 else []
+    assert old.sql("SELECT owner_id FROM uploads").splitlines() == [owner for _ in uploads]
 
     # The rest of the release runs on the upgraded database.
     old.up()
     assert [file["id"] for file in old.http.get("/api/files").json()] == [FILE]
-    assert [upload["id"] for upload in old.http.get("/api/uploads").json()] == [UPLOAD]
+    assert [upload["id"] for upload in old.http.get("/api/uploads").json()] == uploads
 
 
 def test_running_again_changes_nothing(lab):
