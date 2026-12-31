@@ -3,6 +3,8 @@
 import json
 
 import pytest
+from app import folders
+from app import metadata as files
 
 ROWS = 20_000
 FOLDERS = 20
@@ -79,15 +81,11 @@ def test_a_wrong_cursor_is_explained(lab, cursor):
     assert answer.json()["error"]["code"] == "invalid_cursor"
 
 
-def plan(lab, folder_id):
-    """The real plan of the listing query, with the number of rows it had to look at."""
+def plan(lab, query, **values):
+    """The plan of a query the API really runs, and how many rows it had to look at."""
+    owner = "'00000000-0000-4000-8000-000000000001'"
     text = lab.sql(
-        f"""
-        EXPLAIN (ANALYZE, FORMAT JSON)
-        SELECT * FROM files
-        WHERE owner_id = '00000000-0000-4000-8000-000000000001' AND folder_id = '{folder_id}'
-        ORDER BY created_at DESC, id DESC LIMIT 101
-        """
+        "EXPLAIN (ANALYZE, FORMAT JSON) " + query % ({"owner": owner, "limit": 101} | values)
     )
     nodes, waiting = [], [json.loads(text)[0]["Plan"]]
     while waiting:
@@ -103,14 +101,15 @@ def plan(lab, folder_id):
 
 
 def test_the_index_reads_one_page_instead_of_the_whole_table(lab, crowded):
-    used, touched = plan(lab, crowded[5])
+    query, folder = files.listing(crowded[5], False), f"'{crowded[5]}'"
+    used, touched = plan(lab, query, value=folder)
     assert "Index Scan" in used
     assert "Sort" not in used
     assert touched == 101
 
     lab.sql("DROP INDEX files_newest_in_folder")
     try:
-        used, touched = plan(lab, crowded[5])
+        used, touched = plan(lab, query, value=folder)
     finally:
         lab.sql(
             "CREATE INDEX files_newest_in_folder"
@@ -118,3 +117,22 @@ def test_the_index_reads_one_page_instead_of_the_whole_table(lab, crowded):
         )
     assert "Seq Scan" in used
     assert touched >= ROWS
+
+
+def test_a_crowded_top_level_is_read_through_the_index_too(lab, crowded):
+    """The top level is NULL, not a value, and PostgreSQL plans that differently."""
+    lab.sql(f"UPDATE files SET folder_id = NULL WHERE folder_id <> '{crowded[3]}'")
+    lab.sql(
+        "INSERT INTO folders (id, owner_id, name) SELECT gen_random_uuid(),"
+        " '00000000-0000-4000-8000-000000000001', 'many ' || n FROM generate_series(1, 5000) AS n"
+    )
+    lab.sql("VACUUM ANALYZE files, folders")
+    cursor = {"at": "'2026-01-01 00:20'", "id": "'80000000-0000-4000-8000-000000000001'"}
+    for query, values in (
+        (files.listing(None, False), {}),
+        (files.listing(None, True), cursor),
+        (folders.listing(None), {"after": "'many'"}),
+    ):
+        used, touched = plan(lab, query, **values)
+        assert "Sort" not in used, query
+        assert touched == 101, query

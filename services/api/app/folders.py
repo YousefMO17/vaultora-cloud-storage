@@ -91,14 +91,7 @@ class FolderStore:
             rows = (
                 conn.cursor(row_factory=class_row(Folder))
                 .execute(
-                    f"""
-                    SELECT id, owner_id, parent_id, name, created_at
-                    FROM folders
-                    WHERE owner_id = %(owner)s AND {equals("parent_id", parent_id)}
-                      AND name > %(after)s
-                    ORDER BY name
-                    LIMIT %(limit)s
-                    """,  # noqa: S608
+                    listing(parent_id),
                     {"owner": owner_id, "value": parent_id, "after": after, "limit": limit + 1},
                 )
                 .fetchall()
@@ -144,6 +137,17 @@ class FolderStore:
         if not deleted:
             raise FolderNotFound("No folder has this id.")
         log.info("folder_deleted", extra={"folder_id": str(folder_id)})
+
+
+def listing(parent_id: UUID | None) -> str:
+    """The query behind one page of folders. Why it sorts by parent_id: see metadata.listing."""
+    return f"""
+        SELECT id, owner_id, parent_id, name, created_at
+        FROM folders
+        WHERE owner_id = %(owner)s AND {equals("parent_id", parent_id)} AND name > %(after)s
+        ORDER BY parent_id, name
+        LIMIT %(limit)s
+        """  # noqa: S608
 
 
 def equals(column: str, value: UUID | None) -> str:

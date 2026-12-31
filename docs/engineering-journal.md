@@ -93,3 +93,11 @@ Problems that actually happened while building Vaultora, in order. 1 to 6 belong
 - **Remaining gap:** the database can still die in the moment between the bytes and the row.
 - **Fix:** the old test now asserts that nothing is stored. A new test holds a lock on the table, waits until the bytes are stored, and kills the database at exactly that moment.
 - **Regression tests:** `test_database_crash_between_bytes_and_row_leaves_a_logged_orphan` and `test_the_orphan_of_a_database_outage_is_found_and_removed`.
+
+## 14. The index served every folder except the top level
+
+- **Symptom:** while preparing the teaching material for this release, the plan was measured for the top level instead of a folder. With 200,000 synthetic files there, one page read 4,970 blocks and took 20.7 ms, with the index in place.
+- **Cause:** the top level is stored as `NULL`. For `folder_id = '…'` PostgreSQL knows that all rows are equal in that column, so the rest of the index order is the order we want. For `folder_id IS NULL` it does not draw that conclusion, reads the whole table and sorts it.
+- **Why the tests missed it:** the plan test had its own copy of the query and only asked for a folder.
+- **Fix:** sort by `folder_id` first. The result is the same and the order now matches the index word for word: 9 blocks, 0.06 ms. The list of folders had the same weakness and got the same fix.
+- **Regression test:** `test_a_crowded_top_level_is_read_through_the_index_too`. Both plan tests now take the query from the application.

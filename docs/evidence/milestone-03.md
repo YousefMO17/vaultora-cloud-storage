@@ -14,7 +14,7 @@ Recorded on 2026-12-31. Identifiers and file contents are synthetic. The evidenc
 
 ## Result
 
-Local run: **214 passed in 154.41 seconds** (four parallel workers, each test file on its own disposable stack). The same suite runs in [GitHub Actions](https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml) on every push.
+Local run: **215 passed in LOCALTIME seconds** (four parallel workers, each test file on its own disposable stack). The same suite runs in [GitHub Actions](https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml) on every push.
 
 | File | Tests | What it proves |
 |---|---|---|
@@ -23,7 +23,7 @@ Local run: **214 passed in 154.41 seconds** (four parallel workers, each test fi
 | `tests/unit/test_migrate.py` | 6 | Order, gaps, edited files, a database newer than the code |
 | `tests/integration/test_owners.py` | 16 | Ten requests with a known id of somebody else, the composite foreign key, column rights |
 | `tests/integration/test_folders.py` | 15 | Moves, loops, opposite moves at the same time, deletion during an upload |
-| `tests/integration/test_paging.py` | 9 | Every file exactly once, files added while paging, the query plan |
+| `tests/integration/test_paging.py` | 10 | Every file exactly once, files added while paging, the query plans of a folder and of the top level |
 | `tests/integration/test_migrations.py` | 6 | Upgrades from 0.1 and 0.2, a failing migration, a refused start |
 | `tests/integration/test_consistency.py` | 6 | Lost, cut and orphaned objects, a database killed between bytes and row |
 | `tests/e2e/test_folders_page.py` | 6 | The page: folders, dialogs, "Show more", owners |
@@ -65,6 +65,17 @@ Both plans are shortened. The cost of the index: 15 MB next to a table of 39 MB,
 |---|---|---|---|
 | `OFFSET 1800` | 1,901 | 1,922 | 1.495 ms |
 | Cursor | 101 | 105 | 0.100 ms |
+
+The top level is stored as `NULL`, and there the index alone was not enough ([journal 14](../engineering-journal.md)). Measured the same way, with 200,000 files and 20,000 folders at the top level:
+
+| First page of the top level | Blocks | Time |
+|---|---|---|
+| Files, `ORDER BY created_at DESC, id DESC` | 4,970 | 20.666 ms |
+| Files, `ORDER BY folder_id, created_at DESC, id DESC` | 9 | 0.059 ms |
+| Folders, `ORDER BY name` | 187 | 3.789 ms |
+| Folders, `ORDER BY parent_id, name` | 3 | 0.048 ms |
+
+These rows were inserted in time order, so neighbours in the list are also neighbours on disk. That is why 101 rows need 9 blocks here and 105 above.
 
 For a few thousand files nobody would notice the difference. The numbers show how the work grows. They are not a performance promise. A test asserts the plan and the number of rows, never the time.
 
@@ -121,7 +132,7 @@ The repository was cloned from GitHub into an empty folder, and the steps of the
 | `migrations` | Four migrations applied |
 | `check` | 1 file, 1 object, no problem, exit code 0 |
 | `down`, then `start` | The file is still in its folder |
-| `test` | The 214 tests above |
+| `test` | The 215 tests above |
 
 ## Demo recording
 

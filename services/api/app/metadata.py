@@ -68,6 +68,23 @@ def insert_file(
     )  # fmt: skip
 
 
+def listing(folder_id: UUID | None, continued: bool) -> str:
+    """The query behind one page of files.
+
+    Every row here has the same folder_id, so sorting by it first changes nothing for the
+    reader. PostgreSQL needs it: without it, `folder_id IS NULL` does not match the order of
+    the index, and the top level would be read and sorted completely for every page.
+    """
+    below = "AND (created_at, id) < (%(at)s, %(id)s)" if continued else ""
+    return f"""
+        SELECT {COLUMNS}
+        FROM files
+        WHERE owner_id = %(owner)s AND {equals("folder_id", folder_id)} {below}
+        ORDER BY folder_id, created_at DESC, id DESC
+        LIMIT %(limit)s
+        """  # noqa: S608
+
+
 class MetadataStore:
     def __init__(self, database: Database) -> None:
         self._database = database
@@ -97,29 +114,14 @@ class MetadataStore:
     ) -> Page[FileRecord]:
         """The files of one folder, newest first. A cursor continues below its row."""
         values = {"owner": owner_id, "value": folder_id, "limit": limit + 1}
-        below = ""
         if cursor:
             created_at, last_id = decode_cursor(cursor, 2)
             try:
                 values |= {"at": datetime.fromisoformat(created_at), "id": UUID(last_id)}
             except ValueError as exc:
                 raise InvalidCursor("This cursor is not valid. Start from the first page.") from exc
-            below = "AND (created_at, id) < (%(at)s, %(id)s)"
         with self._database.transaction() as conn:
-            rows = (
-                _files(conn)
-                .execute(
-                    f"""
-                    SELECT {COLUMNS}
-                    FROM files
-                    WHERE owner_id = %(owner)s AND {equals("folder_id", folder_id)} {below}
-                    ORDER BY created_at DESC, id DESC
-                    LIMIT %(limit)s
-                    """,  # noqa: S608
-                    values,
-                )
-                .fetchall()
-            )
+            rows = _files(conn).execute(listing(folder_id, bool(cursor)), values).fetchall()
         return make_page(rows, limit, lambda file: [file.created_at.isoformat(), str(file.id)])
 
     def change(self, owner_id: UUID, file_id: UUID, changes: dict) -> FileRecord:
