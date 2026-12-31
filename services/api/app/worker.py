@@ -1,6 +1,7 @@
 """Housekeeping in its own process: python -m app.worker [--once]"""
 
 import logging
+import signal
 import sys
 import time
 from pathlib import Path
@@ -17,6 +18,9 @@ log = logging.getLogger("vaultora")
 
 
 def main(once: bool) -> int:
+    # Process 1 in a container ignores SIGTERM unless it asks for it. Without this
+    # line, every stop waits 10 seconds and then kills the worker.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
     configure_logging()
     settings = load_settings()
     services = build_services(settings)

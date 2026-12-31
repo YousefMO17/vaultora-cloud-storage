@@ -131,3 +131,13 @@ def test_storage_without_any_row_is_found_and_removed(lab, upload):
 def test_worker_reports_its_health(lab):
     state = json.loads(lab.compose("ps", "--format", "json", "worker"))
     assert state["Health"] == "healthy"
+
+
+def test_worker_stops_when_asked_instead_of_being_killed(lab):
+    """Regression: every stop took 10 seconds and ended with exit code 137."""
+    container = lab.compose("ps", "--quiet", "worker").strip()
+    lab.compose("stop", "worker")
+    try:
+        assert lab.docker("inspect", "-f", "{{.State.ExitCode}}", container) == "0"
+    finally:
+        lab.compose("start", "worker")

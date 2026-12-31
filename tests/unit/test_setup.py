@@ -51,6 +51,9 @@ def test_init_replaces_every_placeholder_and_keeps_an_existing_env(tmp_path):
 def test_fixture_is_exactly_the_documented_bytes(tmp_path):
     make_fixture.main(tmp_path)
     assert (tmp_path / "fixtures" / "notes.txt").read_bytes() == b"Hello Youssef"
+    big = (tmp_path / "fixtures" / "big.bin").read_bytes()
+    assert len(big) == 33 * 1024 * 1024
+    assert (big[:1], big[8 * 1024 * 1024 :][:1], big[-1:]) == (b"A", b"B", b"E")
 
 
 def test_powershell_helper_passes_a_single_argument_whole(tmp_path):
