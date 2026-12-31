@@ -1,12 +1,12 @@
 # Architecture and guarantees
 
-This page describes milestone 03 as implemented.
+This page describes milestone 04 as implemented.
 
 ## Parts
 
 | Service | Process | Image | Internal port | Host port | Stored state | Health signal |
 |---|---|---|---|---|---|---|
-| `api` | uvicorn running FastAPI | built from `services/api` | 8000 | `127.0.0.1:8083` | none | `/health/ready` |
+| `api` | uvicorn running FastAPI | built from `services/api` | 8000 | `127.0.0.1:8084` | none | `/health/ready` |
 | `worker` | `python -m app.worker` | the same image | none | none | none | a cleanup round succeeded in the last three minutes |
 | `migrate` | `python -m app.migrate`, then it exits | the same image | none | none | none | exit code 0 |
 | `db` | PostgreSQL 18.7 | `postgres:18.7-trixie` | 5432 | none | volume `db-data` | `pg_isready` over TCP |
@@ -20,11 +20,42 @@ The API joins two networks. `edge` lets Docker publish its port. `backend` is in
 
 ![Data model](images/data-model.svg)
 
-PostgreSQL knows names, folders, owners, sizes and hashes. The object store knows only `files/<id>` and bytes. Renaming or moving changes one row and never an object.
+PostgreSQL knows names, folders, owners, versions, sizes and hashes. The object store knows only `files/<random id>` and bytes. Every upload gets a key of its own, and an object is never overwritten. Renaming, moving and restoring change rows and never an object.
 
 ![Moving a file](images/move-file.svg)
 
 Every query asks for the owner as well as the id. The owner comes from a cookie that anyone can write, so this separates data and does not protect it. See [decision 9](decisions/0009-owner-label-before-sign-in.md).
+
+## Versions
+
+![Three versions, two objects](images/versions.svg)
+
+The name and the folder decide. The same name in the same folder is the next version, everywhere else it is another file. Uploads of one name at the same moment queue up on the file's row, so each gets its own number. See [decision 11](decisions/0011-versions-are-rows.md).
+
+## The trash and the end of a file
+
+![From listed to gone](images/file-life.svg)
+
+Deleting sets a time and removes the file from its folder. See [decision 12](decisions/0012-delete-in-two-steps.md).
+
+![Retention](images/retention.svg)
+
+The worker removes versions that were replaced more than 30 days ago and files that were deleted more than 30 days ago. `VERSION_KEEP_SECONDS` and `TRASH_KEEP_SECONDS` change that. See [decision 13](decisions/0013-retention-in-the-worker.md).
+
+## Versions are not a backup
+
+![What each one can undo](images/versioning-or-backup.svg)
+
+A backup is made and tested on request:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\vaultora.ps1 backup backups\monday
+powershell -ExecutionPolicy Bypass -File .\scripts\vaultora.ps1 drill backups\monday
+```
+
+![Saving a backup](images/backup.svg)
+
+The drill restores into a new Compose project with its own volumes, reads every byte and removes that project again. To keep a restored copy and look around in it, use `python scripts/backup.py restore FOLDER --project NAME --port PORT`. See [decision 14](decisions/0014-backup-outside-the-vault.md).
 
 ## Changing the schema
 
@@ -48,7 +79,7 @@ The tables come from `services/api/migrations`. The `migrate` container runs wha
 docker compose exec worker python -m app.check --remove-orphans
 ```
 
-Directly before each deletion the database is asked once more. Objects younger than an hour are never treated as orphans.
+Directly before each deletion the database is asked once more. Objects younger than an hour are never treated as orphans. With `--read` the check also reads every object and compares its SHA-256.
 
 ## Two ways to upload
 
@@ -88,21 +119,29 @@ The API itself accepts up to 10 MiB in one request and up to 2 GiB in parts.
 ## Guaranteed
 
 - A listed file had its bytes accepted by the object store before it was listed. A large file was also read back and matched.
+- An object is never overwritten. A new upload, a restore or a rename cannot damage an older version.
+- Uploads of the same name at the same moment all stay in the history, each with its own number.
+- A restore never removes a version. It adds one.
+- Bytes are deleted only after the last row that needs them is gone, and a crash cannot forget them.
 - Repeating a part, a completion or a cancellation gives the same result as doing it once.
-- One upload becomes at most one file, even when several completions run at the same time.
+- One upload becomes at most one version, even when several completions run at the same time.
 - A request holds at most one part in memory, and at most five uploads or parts are received at once. A silent sender gives its place back after 60 seconds.
-- The API's database role can rename and move a finished file. It cannot delete it or change its owner, size, hash or key.
+- The API's database role can rename and move a finished file. It can delete it, which retention needs. It cannot change its owner, or the size, hash and key of any version.
 - A folder and everything in it belong to the same owner. The database enforces this.
 - Folders form a tree. No sequence of moves creates a loop, even when two requests arrive together.
 - Walking through the pages returns every file that existed at the start exactly once.
 
 ## Not guaranteed
 
-- **A new upload of the same file is a new file.** Repeats are recognised inside one upload only.
+- **Overwriting gives no warning.** Two people who edit the same file replace each other's current version. Both texts stay in the history. Milestone 06 is about noticing it.
+- **A small upload that is sent again after a lost answer creates one more version.** Repeats are recognised inside one large upload only.
+- **Every version costs its full size.** There is no comparison with the version before.
+- **Nothing limits the number of versions.** Somebody who saves every minute keeps 43,200 versions for 30 days.
+- **Backups are manual**, not encrypted, and as safe as the disk they are on.
 - **Orphans of small uploads are not cleaned up automatically.** The check finds them, and a person decides.
-- **The check does not read contents.** It compares keys and sizes. Changed bytes of the same length are found by Verify, one file at a time.
+- **The normal check does not read contents.** It compares keys and sizes. `--read` finds changed bytes of the same length and takes as long as reading everything.
 - **The check keeps all keys in memory.** With 200,000 rows its process reached a peak of 146 MiB, in a container that is limited to 128 MiB of real memory. A larger store needs a check that works in slices.
 - **Rows of closed uploads are kept** and never removed. They are small, and they explain what happened.
 - **Bytes can still go missing later**, for example through disk damage. The API then answers `500 object_missing`.
 - **No fairness.** One client can hold all five places. Owners are only labels, so a limit per owner would protect nobody.
-- **No redundancy.** One disk, one machine, one copy.
+- **No redundancy.** One disk, one machine, one copy, unless you make a backup and move it away.

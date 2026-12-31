@@ -3,19 +3,23 @@
 <p align="center">A file storage platform built in ten milestones, one tested step at a time.</p>
 <p align="center"><a href="https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml"><img src="https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml/badge.svg" alt="CI status"></a></p>
 
-**Status: milestone 03 of 10.** You can organise files in folders, move and rename them without copying a byte, and upload files up to 2 GiB that survive a lost connection. The database schema upgrades itself, and a check finds files and bytes that lost each other. It runs on one machine as a local lab. It is not a hosted service and it has no user accounts yet.
+**Status: milestone 04 of 10.** Every upload of the same name is kept as a version, deleted files wait in a trash, and one command proves that a backup can be restored. Files live in folders and may be up to 2 GiB, sent in parts that survive a lost connection. It runs on one machine as a local lab. It is not a hosted service and it has no user accounts yet.
 
-![notes.txt inside the folder Maths, below School, with Download, Verify, Rename and Move](docs/images/folders.png)
+![Three versions of report.txt. Version 3 is current and was restored from version 1](docs/images/version-history.png)
 
-**[Watch the 33-second demo](docs/media/vaultora-03-demo.mp4)**: a 33 MiB file moves to another folder, and only one database row changes. Earlier: [an upload that survives a killed API](docs/media/vaultora-02-demo.mp4).
+**[Watch the 35-second demo](docs/media/vaultora-04-demo.mp4)**: a file is overwritten by mistake and comes back, then a whole folder does. Earlier: [moving 33 MiB by changing one row](docs/media/vaultora-03-demo.mp4), [an upload that survives a killed API](docs/media/vaultora-02-demo.mp4).
 
 ## What works today
 
 - Upload, list and download through a web page or the HTTP API.
-- **Folders inside folders.** Create, rename, move and delete. A folder with content refuses to be deleted, and a folder cannot be moved into itself.
+- **Versions.** The same name in the same folder becomes version 2. Every version can be downloaded or restored, and a restore copies no bytes and hides nothing.
+- **A trash.** Files, and whole folders with their files, can be brought back for 30 days, to the place they came from.
+- **Retention.** A worker removes old versions and old trash. It never removes bytes that another version still uses.
+- **Backup and drill.** One command saves everything outside of the vault. Another restores it into a disposable copy and compares every byte.
+- **Folders inside folders.** Create, rename, move and delete. A folder cannot be moved into itself.
 - **Long lists arrive in pages**, served by an index that matches the query.
 - **Numbered schema migrations** run before the API starts. An existing database keeps its data.
-- **A consistency check** compares PostgreSQL with the object store and names missing, damaged and orphaned objects.
+- **A consistency check** compares PostgreSQL with the object store and names missing, damaged and orphaned objects. With `--read` it reads every byte.
 - Every item belongs to an owner, and the database refuses to mix them. The owner is a test label, not a sign-in.
 - **Large files travel in 8 MiB parts**, three at a time. Pause, reload the page or kill the API, then choose the same file again: only the missing parts are sent.
 - Each part carries its SHA-256. A damaged part is refused, and the page sends it again.
@@ -28,14 +32,19 @@
 
 ## Architecture
 
-![The API keeps names, folders and owners in PostgreSQL and only bytes in RustFS. A one-shot container upgrades the schema first](docs/images/system.svg)
+![The API keeps names, versions and folders in PostgreSQL and only bytes in RustFS. The worker removes what is too old](docs/images/system.svg)
 
-Folders exist only in PostgreSQL. The API stores bytes **first** and records them **second**, for a whole small file and for each part of a large one. A recorded part is therefore really there, and a part without a record is simply sent again. PostgreSQL holds the state of every upload, so a restarted API continues where the old one stopped.
+Folders and versions exist only in PostgreSQL. An object is written once and never overwritten. The API stores bytes **first** and records them **second**, for a whole small file and for each part of a large one. A recorded part is therefore really there, and a part without a record is simply sent again. PostgreSQL holds the state of every upload, so a restarted API continues where the old one stopped.
 
 | Diagram | Shows |
 |---|---|
 | [Runtime](docs/images/runtime.svg) | Containers, networks, ports and volumes |
 | [Data model](docs/images/data-model.svg) | Owners, folders, files and what ties them together |
+| [Versions](docs/images/versions.svg) | Three versions that need only two objects |
+| [Life of a file](docs/images/file-life.svg) | Listed, in the trash, gone |
+| [Retention](docs/images/retention.svg) | Two stores change without a shared transaction |
+| [Versions or a backup](docs/images/versioning-or-backup.svg) | What each one can undo, and what it cannot |
+| [Backup](docs/images/backup.svg) | Why the vault may keep working meanwhile |
 | [Migrations](docs/images/migrations.svg) | When the schema changes and when the start is refused |
 | [Move a file](docs/images/move-file.svg) | One row changes, the object store is not asked |
 | [Listing with an index](docs/images/index-range.svg) | 5,092 blocks before, 105 after |
@@ -58,7 +67,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\vaultora.ps1 init
 powershell -ExecutionPolicy Bypass -File .\scripts\vaultora.ps1 start
 ```
 
-Open <http://127.0.0.1:8083>. Run `python scripts/make_fixture.py` to create `fixtures/notes.txt` (13 bytes) and `fixtures/big.bin` (33 MiB, five parts).
+Open <http://127.0.0.1:8084>. Run `python scripts/make_fixture.py` to create `fixtures/notes.txt` (13 bytes) and `fixtures/big.bin` (33 MiB, five parts).
 
 `init` writes a local `.env` with random passwords. On Linux, the same two steps are `python scripts/init_env.py` and `docker compose up --detach --build --wait`.
 
@@ -68,6 +77,8 @@ Open <http://127.0.0.1:8083>. Run `python scripts/make_fixture.py` to create `fi
 | `logs [api\|worker\|migrate\|db\|objects]` | Shows recent logs |
 | `migrations` | Shows which schema changes ran, and when |
 | `check` | Compares the database with the object store. Changes nothing |
+| `backup <folder>` | Saves the database and every object into a new folder |
+| `drill <folder>` | Restores that backup into a disposable copy, reads every byte and removes the copy |
 | `stop` | Stops the containers. Files are kept |
 | `down` | Removes the containers. Files are kept |
 | `cleanup` | Runs one cleanup round now instead of waiting a minute |
@@ -83,7 +94,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\milestone.ps1 list
 powershell -ExecutionPolicy Bypass -File .\scripts\milestone.ps1 start 1
 ```
 
-Releases never share or move data. To continue with your files from milestone 02, follow [upgrading](docs/upgrading.md).
+Releases never share or move data. To continue with your files from an earlier milestone, follow [upgrading](docs/upgrading.md).
 
 ## HTTP API
 
@@ -95,15 +106,21 @@ Releases never share or move data. To continue with your files from milestone 02
 | `GET /api/uploads` | Lists unfinished uploads |
 | `POST /api/uploads/{id}/complete` | Joins, verifies and publishes the file. Repeating it returns the same file |
 | `DELETE /api/uploads/{id}` | Cancels an unfinished upload and removes its parts |
-| `POST /api/files?folder_id=` | Stores a file of up to 10 MiB in one request |
+| `POST /api/files?folder_id=` | Stores a file of up to 10 MiB in one request, or its next version |
 | `GET /api/files?folder_id=&limit=&cursor=` | Lists one folder, newest first. `X-Next-Cursor` leads to the next page |
 | `PATCH /api/files/{id}` | Changes `name`, `folder_id` or both |
-| `GET /api/files/{id}/content` | Downloads the bytes |
+| `GET /api/files/{id}/content?version=` | Downloads the bytes of the current or of an older version |
+| `GET /api/files/{id}/versions` | Lists the versions, newest first |
+| `POST /api/files/{id}/versions/{n}/restore` | Makes the content of version `n` current again, as a new version |
+| `DELETE /api/files/{id}` | Moves a file to the trash |
+| `GET /api/trash` | Lists deleted files, their old place and when they expire |
+| `POST /api/trash/{id}/restore` | Brings a file back. Accepts a new `name` if the old one is taken |
+| `DELETE /api/trash/{id}` | Deletes a file and its versions for good |
 | `GET /api/folders?parent_id=` | Lists the folders inside one folder, by name |
 | `POST /api/folders` | Creates a folder from `name` and `parent_id` |
 | `GET /api/folders/{id}/path` | The folder and everything above it |
 | `PATCH /api/folders/{id}` | Changes `name`, `parent_id` or both |
-| `DELETE /api/folders/{id}` | Deletes an empty folder |
+| `DELETE /api/folders/{id}?with_contents=` | Deletes an empty folder. With `true`, also a full one: its files go to the trash |
 | `GET /api/owners` | The two test owners and the current one |
 | `GET /health/live` | The process answers |
 | `GET /health/ready` | PostgreSQL and the object store both answer |
@@ -116,19 +133,20 @@ Without `folder_id` or `parent_id`, a request means the top level. Every respons
 
 ## Known limits
 
-- **One copy of the data.** Everything is on one disk of one machine. This is not high availability and it is not a backup.
+- **One copy of the data.** Everything is on one disk of one machine. This is not high availability. Versions are not a backup, and a backup only helps when you make one and move it to another disk.
+- **Overwriting gives no warning.** Two people who save the same name replace each other's current version. Both are in the history.
+- **Every version costs its full size**, and nothing limits their number within the 30 days.
 - **No sign-in.** The owner is a cookie that anyone can change, so anyone who can open the page can read every file. That is why it listens on `127.0.0.1` only.
 - **After a page reload you must choose the file again.** A web page may not reopen a file by itself.
 - **Every byte passes through the API**, and at most five parts or small files at a time. One API process is the limit of this design.
-- **Uploading the same file again creates a second file.** Repeating a part or a completion is safe, a new upload is new.
+- **Uploading the same file again creates another version**, even when nothing changed. Repeating a part or a completion is safe, a new upload is new.
 - **An orphaned object is still possible for small files** if the database dies right after the bytes are stored. The check finds it. Removing it is a manual step.
-- **Files cannot be deleted yet**, and a folder can only be deleted when it is empty. Both need a way back first, which is milestone 04.
 - **Schema changes only go forward.** Going back means restoring a backup.
 - **Verify in the page stops at 64 MiB**, because the browser hashes a file in memory. Larger files are checked with a download and `Get-FileHash`.
 
 ## Roadmap
 
-01 working file journey · 02 large, resumable uploads · 03 folders and consistency checks (this release) · 04 versions and recovery · 05 device sync · 06 offline conflicts · 07 collaborative editing · 08 sharing and authorization · 09 resilience and cost · 10 integrated platform
+01 working file journey · 02 large, resumable uploads · 03 folders and consistency checks · 04 versions and recovery (this release) · 05 device sync · 06 offline conflicts · 07 collaborative editing · 08 sharing and authorization · 09 resilience and cost · 10 integrated platform
 
 ## Engineering notes
 

@@ -25,3 +25,5 @@ Option 3. A recursive query builds the path. Object keys stay `files/<id>` forev
 - Only empty folders can be deleted. The foreign keys enforce it. Deleting a whole tree needs a way back first, and that is milestone 04.
 
 Revisit if a feature needs the total size or a search of a whole subtree on every page view.
+
+Update, milestone 04: file names are unique in their folder now ([decision 11](0011-versions-are-rows.md)), and a folder with content can be deleted into the trash ([decision 12](0012-delete-in-two-steps.md)).

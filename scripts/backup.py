@@ -18,13 +18,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# An old backup holds versions that retention would remove at once. A copy that was made to
+# look into the past keeps everything for ten years.
+KEEP_ALL = {"VERSION_KEEP_SECONDS": "315360000", "TRASH_KEEP_SECONDS": "315360000"}
 DUMP, OBJECTS, NOTE = "database.dump", "objects.tar", "backup.json"
 
 
 def compose(*args: str, project: str = "", port: int | None = None, check: bool = True, **streams):
     """Run Docker Compose here, or for another project that has its own volumes and port."""
     command = ["docker", "compose"] + (["--project-name", project] if project else [])
-    env = os.environ | ({} if port is None else {"VAULTORA_PORT": str(port)})
+    env = os.environ | ({} if port is None else KEEP_ALL | {"VAULTORA_PORT": str(port)})
     return subprocess.run([*command, *args], cwd=ROOT, env=env, check=check, **streams)  # noqa: S603
 
 

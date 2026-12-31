@@ -20,6 +20,11 @@ def test_a_backup_restores_files_versions_and_trash_elsewhere(lab, tmp_path):
     lab.upload("plan.txt", b"second", folder["id"])
     gone = lab.upload("trashed.txt", b"trash").json()["id"]
     lab.http.delete(f"/api/files/{gone}")
+    # A backup is often older than the retention. The copy must not clean itself up.
+    lab.sql(
+        "UPDATE versions SET replaced_at = now() - interval '1 year' WHERE replaced_at IS NOT NULL"
+    )
+    lab.sql("UPDATE files SET deleted_at = now() - interval '1 year' WHERE deleted_at IS NOT NULL")
     body = os.urandom(PART + 1)
     upload = lab.start_upload("half.bin", body)
     lab.put_part(upload, body, 1)
@@ -39,6 +44,7 @@ def test_a_backup_restores_files_versions_and_trash_elsewhere(lab, tmp_path):
     try:
         restored = lab.backup("restore", str(target), *where)
         assert restored.returncode == 0, restored.stdout + restored.stderr
+        # The restore waited for a healthy worker, so its first round is already over.
         with httpx.Client(base_url=f"http://127.0.0.1:{port}", timeout=30) as copy:
             content = f"/api/files/{file_id}/content"
             assert copy.get(content).content == b"second"

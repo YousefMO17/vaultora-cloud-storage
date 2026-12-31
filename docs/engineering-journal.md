@@ -1,6 +1,6 @@
 # Engineering journal
 
-Problems that actually happened while building Vaultora, in order. 1 to 6 belong to milestone 01, 7 to 11 to milestone 02, 12 and 13 to milestone 03.
+Problems that actually happened while building Vaultora, in order. 1 to 6 belong to milestone 01, 7 to 11 to milestone 02, 12 to 14 to milestone 03, 15 to 17 to milestone 04.
 
 ## 1. The object store said healthy while files were unreadable
 
@@ -101,3 +101,25 @@ Problems that actually happened while building Vaultora, in order. 1 to 6 belong
 - **Why the tests missed it:** the plan test had its own copy of the query and only asked for a folder.
 - **Fix:** sort by `folder_id` first. The result is the same and the order now matches the index word for word: 9 blocks, 0.06 ms. The list of folders had the same weakness and got the same fix.
 - **Regression test:** `test_a_crowded_top_level_is_read_through_the_index_too`. Both plan tests now take the query from the application.
+
+## 15. The backup drill wanted the port of the running vault
+
+- **Symptom:** the first drill failed while starting the API of its disposable copy. The restore itself had worked.
+- **Cause:** the drill passed port `0`, which means "any free port". The script tested `if port`, and in Python `0` counts as false. So the setting was left out and Compose used the port of the original vault, which was busy.
+- **Fix:** test for `None`, because "no port given" and "port zero" are different answers.
+- **Regression test:** `test_a_drill_notices_a_damaged_backup_and_cleans_up`. It needs the copy to start next to the original.
+
+## 16. A backup could be saved but not restored
+
+- **Symptom:** saving worked. The first restore ended with `Chunks.read() missing 1 required positional argument: 'size'`.
+- **Cause:** our small stream class had `read(size)`. The S3 library also calls `read()` without a size, for small objects.
+- **Fix:** `size` is optional and then means "everything that is left".
+- **Regression test:** `test_a_backup_restores_files_versions_and_trash_elsewhere`.
+- **The lesson is older than this bug:** a backup that was never restored is a hope. That is why the drill is one command.
+
+## 17. A long retention round would have made the worker look dead
+
+- **Symptom:** none for a user. A measurement with 5,000 expired versions took 20.6 seconds for one round, mostly one request and one short transaction per object.
+- **Cause:** the worker reports its health after each round. A round without a limit could pass the three minutes that the health check allows, at roughly 45,000 objects.
+- **Fix:** a round handles at most ten batches of 500 per step. The rest waits for the next round.
+- **Regression test:** `test_more_rows_than_one_batch_are_finished_in_one_round` covers the batches. The limit itself is not covered by a test.
