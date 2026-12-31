@@ -21,7 +21,18 @@
         <input id="file-input" type="file" aria-label="File to upload" required>
         <button id="upload-button" type="submit">Upload</button>
       </form>
+      <div id="progress-area" hidden>
+        <progress id="progress" max="1" value="0" aria-label="Upload progress"></progress>
+        <span id="progress-text"></span>
+        <button id="pause-button" type="button">Pause</button>
+      </div>
       <p id="message" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="uploads" aria-labelledby="uploads-title" hidden>
+      <h2 id="uploads-title">Unfinished uploads</h2>
+      <ul id="upload-rows"></ul>
+      <input id="resume-input" type="file" aria-label="File to resume" hidden>
     </section>
 
     <section aria-labelledby="files-title">

@@ -56,6 +56,12 @@ button:disabled { opacity: 0.55; cursor: progress; }
 #message { min-height: 1.5em; margin: 14px 0 0; overflow-wrap: anywhere; }
 #message[data-state="good"] { color: var(--teal); }
 #message[data-state="bad"] { color: var(--bad); }
+#progress-area { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 14px; }
+#progress-area[hidden] { display: none; }
+progress { flex: 1 1 240px; height: 14px; accent-color: var(--teal); }
+#upload-rows { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+#upload-rows li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+#upload-rows span { flex: 1 1 260px; overflow-wrap: anywhere; }
 #files-note { margin: 0; color: var(--muted); }
 
 .table-scroll { overflow-x: auto; }
