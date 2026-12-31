@@ -1,6 +1,6 @@
 // Talking to the API: one place that sends requests and understands its errors.
 
-export const $ = (id) => document.getElementById(id);
+import { $ } from "./ui.js";
 
 export class ApiError extends Error {
   constructor(message, status, code) {
@@ -35,14 +35,7 @@ export async function sha256(blob) {
   return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function readableSize(bytes) {
-  if (bytes < 1024) return `${bytes} B`;
-  const units = ["KiB", "MiB", "GiB"];
-  let value = bytes / 1024;
-  let unit = 0;
-  while (value >= 1024 && unit < units.length - 1) {
-    value /= 1024;
-    unit += 1;
-  }
-  return `${value.toFixed(1)} ${units[unit]}`;
+export async function sendJson(method, path, value) {
+  const headers = { "Content-Type": "application/json" };
+  return (await request(method, path, { body: JSON.stringify(value), headers })).json();
 }

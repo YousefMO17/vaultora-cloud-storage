@@ -1,6 +1,6 @@
 // Sending one large file in parts, and continuing where an earlier attempt stopped.
 
-import { ApiError, request, sha256 } from "./api.js";
+import { ApiError, request, sendJson, sha256 } from "./api.js";
 
 const LANES = 3; // Parts on the way at the same time.
 const ATTEMPTS = 4;
@@ -38,10 +38,13 @@ function partOf(file, upload, number) {
   return file.slice(start, start + upload.part_bytes); // slice() copies nothing yet
 }
 
-export async function startUpload(file) {
-  const body = JSON.stringify({ name: file.name, size_bytes: file.size, content_type: file.type });
-  const headers = { "Content-Type": "application/json" };
-  return (await request("POST", "/api/uploads", { body, headers })).json();
+export function startUpload(file, folderId) {
+  return sendJson("POST", "/api/uploads", {
+    name: file.name,
+    size_bytes: file.size,
+    content_type: file.type,
+    folder_id: folderId,
+  });
 }
 
 // The name and size can match by accident. The hashes of stored parts cannot.

@@ -24,7 +24,9 @@ header {
   border-bottom: 3px solid var(--teal);
 }
 h1 { margin: 0; font-size: 1.5rem; }
-#health { margin: 0 0 0 auto; color: var(--muted); }
+.owner { margin-left: auto; color: var(--muted); }
+select, input[type="text"] { padding: 8px; font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line); border-radius: 6px; }
+#health { margin: 0; color: var(--muted); }
 #health[data-state="bad"] { color: var(--bad); font-weight: 600; }
 
 main { max-width: 960px; margin: 0 auto; padding: 20px; display: grid; gap: 20px; }
@@ -49,7 +51,7 @@ button, .button {
   text-decoration: none;
   cursor: pointer;
 }
-#upload-button { padding: 11px 22px; color: #fff; background: var(--teal); }
+#upload-button, .primary { padding: 11px 22px; color: #fff; background: var(--teal); }
 button:disabled { opacity: 0.55; cursor: progress; }
 :focus-visible { outline: 3px solid var(--amber); outline-offset: 2px; }
 
@@ -62,6 +64,21 @@ progress { flex: 1 1 240px; height: 14px; accent-color: var(--teal); }
 #upload-rows { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
 #upload-rows li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 #upload-rows span { flex: 1 1 260px; overflow-wrap: anywhere; }
+.bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+#folder-path { display: flex; flex-wrap: wrap; align-items: center; margin: 0; padding: 0; list-style: none; }
+#folder-path li + li::before { content: "/"; margin: 0 4px; color: var(--muted); }
+#folder-path button, .folder td:first-child button { padding: 4px; border: 0; text-align: left; overflow-wrap: anywhere; }
+#folder-path button:hover, .folder td:first-child button:hover { text-decoration: underline; }
+#folder-path [aria-current] { color: var(--ink); font-weight: 600; }
+.folder td:first-child button { font-weight: 600; }
+#more-folders, #more-files { margin-top: 12px; }
+
+dialog { width: min(440px, calc(100% - 32px)); padding: 20px; color: var(--ink); border: 1px solid var(--line); border-radius: 8px; }
+dialog::backdrop { background: rgb(22 48 47 / 45%); }
+dialog h2, dialog p, #name-input, #move-rows { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; }
+#move-rows { display: grid; gap: 6px; max-height: 240px; overflow-y: auto; }
+#move-rows button { text-align: left; }
+
 #files-note { margin: 0; color: var(--muted); }
 
 .table-scroll { overflow-x: auto; }

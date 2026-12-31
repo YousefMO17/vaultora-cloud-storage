@@ -11,12 +11,13 @@
   <header>
     <img src="/static/mark.svg" alt="" width="36" height="36">
     <h1>Vaultora</h1>
+    <label class="owner">Owner <select id="owner"></select></label>
     <p id="health" role="status">Checking storage…</p>
   </header>
 
   <main>
     <section aria-labelledby="upload-title">
-      <h2 id="upload-title">Upload a file</h2>
+      <h2 id="upload-title">Upload a file to <span id="upload-target">My files</span></h2>
       <form id="upload-form">
         <input id="file-input" type="file" aria-label="File to upload" required>
         <button id="upload-button" type="submit">Upload</button>
@@ -37,15 +38,22 @@
 
     <section aria-labelledby="files-title">
       <h2 id="files-title">Stored files</h2>
+      <div class="bar">
+        <nav aria-label="Folder path"><ol id="folder-path"></ol></nav>
+        <button id="new-folder" type="button">New folder</button>
+      </div>
       <p id="files-note">Loading files…</p>
       <div class="table-scroll">
         <table id="files" hidden>
           <thead>
             <tr><th>Name</th><th>Size</th><th>SHA-256</th><th>Added</th><th>Actions</th></tr>
           </thead>
+          <tbody id="folder-rows"></tbody>
           <tbody id="file-rows"></tbody>
         </table>
       </div>
+      <button id="more-folders" type="button" hidden>Show more folders</button>
+      <button id="more-files" type="button" hidden>Show more files</button>
     </section>
 
     <section aria-labelledby="trace-title">
@@ -57,6 +65,25 @@
       </dl>
     </section>
   </main>
+
+  <dialog id="name-dialog" aria-labelledby="name-title">
+    <form method="dialog">
+      <h2 id="name-title"></h2>
+      <input id="name-input" type="text" aria-label="Name" maxlength="255" required>
+      <button value="save" class="primary">Save</button>
+      <button value="cancel" formnovalidate>Cancel</button>
+    </form>
+  </dialog>
+
+  <dialog id="move-dialog" aria-labelledby="move-title">
+    <form method="dialog">
+      <h2 id="move-title"></h2>
+      <p id="move-place"></p>
+      <div id="move-rows"></div>
+      <button id="move-confirm" value="move" class="primary">Move here</button>
+      <button value="cancel">Cancel</button>
+    </form>
+  </dialog>
 
   <script src="/static/app.js" type="module"></script>
 </body>

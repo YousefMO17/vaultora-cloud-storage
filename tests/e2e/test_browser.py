@@ -74,9 +74,10 @@ def test_database_outage_does_not_look_like_an_empty_vault(page, lab):
 
 def test_actions_are_reachable_on_a_phone(page):
     page.set_viewport_size({"width": 390, "height": 760})
-    expect(
-        page.get_by_role("row", name="notes.txt").get_by_role("button", name="Verify")
-    ).to_be_in_viewport(ratio=1)
+    row = page.get_by_role("row", name="notes.txt")
+    for action in (row.get_by_role("link"), *row.get_by_role("button").all()):
+        box = action.bounding_box()  # Scrolling down is fine, scrolling sideways is not.
+        assert box["x"] >= 0 and box["x"] + box["width"] <= 390
     page.set_viewport_size({"width": 1100, "height": 800})
 
 

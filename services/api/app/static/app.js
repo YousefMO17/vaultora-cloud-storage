@@ -1,5 +1,9 @@
-import { $, readableSize, request, sha256 } from "./api.js";
+import { request, sha256 } from "./api.js";
+import {
+  createFolder, deleteFolder, drawPath, listPath, move, openFolder, openFolderId, rename,
+} from "./folders.js";
 import { finishUpload, isSameFile, sendMissingParts, startUpload } from "./transfer.js";
+import { $, button, readableSize, showMessage } from "./ui.js";
 
 const LARGE_FROM = 8 * 1024 * 1024; // Bigger files are sent in parts.
 const VERIFY_LIMIT = 64 * 1024 * 1024; // The browser hashes a whole file in memory.
@@ -8,11 +12,6 @@ const VERIFY_LIMIT = 64 * 1024 * 1024; // The browser hashes a whole file in mem
 let active = null;
 // The last list the server sent. It keeps the Resume button alive during an outage.
 let knownUploads = [];
-
-function showMessage(text, state) {
-  $("message").textContent = text;
-  $("message").dataset.state = state;
-}
 
 function fileRow(file) {
   const row = document.createElement("tr");
@@ -25,30 +24,90 @@ function fileRow(file) {
   download.href = `/api/files/${file.id}/content`;
   download.textContent = "Download";
 
-  const verify = document.createElement("button");
-  verify.type = "button";
-  verify.textContent = "Verify";
-  verify.addEventListener("click", () => verifyFile(file));
-
   const added = new Date(file.created_at).toLocaleString("en-GB");
   for (const content of [file.original_name, readableSize(file.size_bytes), hash, added]) {
     row.insertCell().append(content);
   }
-  row.insertCell().append(download, verify);
+  row.insertCell().append(
+    download,
+    button("Verify", () => verifyFile(file)),
+    button("Rename", () => rename("files", file, file.original_name, refreshFiles)),
+    button("Move", () => move("files", file, file.original_name, refreshFiles)),
+  );
   return row;
 }
 
+function folderRow(folder) {
+  const row = document.createElement("tr");
+  row.className = "folder";
+  const open = button(folder.name, () => openFolder(folder.id));
+  open.setAttribute("aria-label", `Open folder ${folder.name}`);
+  const added = new Date(folder.created_at).toLocaleString("en-GB");
+  for (const content of [open, "Folder", "", added]) row.insertCell().append(content);
+  row.insertCell().append(
+    button("Rename", () => rename("folders", folder, folder.name, refreshFiles)),
+    button("Move", () => move("folders", folder, folder.name, refreshFiles)),
+    button("Delete", () => deleteFolder(folder, refreshFiles)),
+  );
+  return row;
+}
+
+// Reads one page quietly: "Last request" should keep showing the user's action.
+async function readPage(kind, folderId, cursor) {
+  const response = await fetch(listPath(kind, folderId, cursor)).catch(() => null);
+  if (!response?.ok) return { status: response?.status ?? 0 };
+  return { items: await response.json(), next: response.headers.get("X-Next-Cursor") };
+}
+
+// One "Show more" button per list. It adds the next page below the rows already there.
+function offerMore(kind, folderId, cursor) {
+  const more = $(`more-${kind}`);
+  more.hidden = !cursor;
+  more.onclick = async () => {
+    more.disabled = true;
+    const page = await readPage(kind, folderId, cursor);
+    more.disabled = false;
+    if (folderId !== openFolderId()) return;
+    if (!page.items) return showMessage("The next page is unavailable right now.", "bad");
+    $(`${kind.slice(0, -1)}-rows`).append(...page.items.map(ROW[kind]));
+    offerMore(kind, folderId, page.next);
+  };
+}
+
+const ROW = { files: fileRow, folders: folderRow };
+
 async function refreshFiles() {
-  // Read the list quietly: "Last request" should keep showing the user's action.
-  const response = await fetch("/api/files").catch(() => null);
-  const files = response?.ok ? await response.json() : null;
-  $("file-rows").replaceChildren(...(files ?? []).map(fileRow));
-  $("files").hidden = !files?.length;
-  // "Could not read the list" and "the list is empty" are different facts.
-  $("files-note").textContent = files
-    ? "No files yet. Upload one to start."
-    : "The file list is unavailable right now. Try again shortly.";
-  $("files-note").hidden = Boolean(files?.length);
+  const folderId = openFolderId();
+  const [folders, files] = await Promise.all([
+    readPage("folders", folderId), readPage("files", folderId), drawPath(folderId),
+  ]);
+  if (folderId !== openFolderId()) return; // The user moved on while this was loading.
+  const known = Boolean(folders.items && files.items);
+  $("folder-rows").replaceChildren(...(folders.items ?? []).map(folderRow));
+  $("file-rows").replaceChildren(...(files.items ?? []).map(fileRow));
+  offerMore("folders", folderId, folders.next);
+  offerMore("files", folderId, files.next);
+  const count = (folders.items?.length ?? 0) + (files.items?.length ?? 0);
+  $("files").hidden = count === 0;
+  // "Could not read the list", "no such folder" and "the list is empty" are different facts.
+  if (known) $("files-note").textContent = "No files yet. Upload one to start.";
+  else if ([404, 422].includes(files.status)) $("files-note").textContent = "This folder does not exist.";
+  else $("files-note").textContent = "The file list is unavailable right now. Try again shortly.";
+  $("files-note").hidden = known && count > 0;
+}
+
+// The cookie is a label for a local test, not a login. Any visitor can change it.
+async function refreshOwners() {
+  const response = await fetch("/api/owners").catch(() => null);
+  if (!response?.ok) return;
+  const { current, owners } = await response.json();
+  $("owner").replaceChildren(...owners.map((name) => new Option(name, name, false, name === current)));
+}
+
+function switchOwner() {
+  document.cookie = `vaultora_owner=${$("owner").value}; path=/; samesite=strict`;
+  location.hash = "";
+  location.reload();
 }
 
 async function refreshHealth() {
@@ -57,11 +116,11 @@ async function refreshHealth() {
   $("health").dataset.state = ready ? "good" : "bad";
 }
 
-async function uploadSmall(file) {
+async function uploadSmall(file, folderId) {
   const form = new FormData();
   form.append("file", file);
   const localHash = await sha256(file);
-  const stored = await (await request("POST", "/api/files", { body: form })).json();
+  const stored = await (await request("POST", listPath("files", folderId), { body: form })).json();
   if (stored.sha256 !== localHash) throw new Error("The server received different bytes.");
   showMessage(`Uploaded ${stored.original_name}: ${stored.size_bytes} bytes, SHA-256 matches.`, "good");
 }
@@ -117,9 +176,10 @@ async function runUpload(file, send) {
 function submitUpload(event) {
   event.preventDefault();
   const file = $("file-input").files[0];
+  const folderId = openFolderId(); // Browsing on during the upload does not redirect it.
   return runUpload(file, async () => {
-    if (file.size <= LARGE_FROM) return uploadSmall(file);
-    return uploadLarge(file, await startUpload(file));
+    if (file.size <= LARGE_FROM) return uploadSmall(file, folderId);
+    return uploadLarge(file, await startUpload(file, folderId));
   });
 }
 
@@ -160,18 +220,9 @@ function uploadRow(upload, fresh) {
   const state = sending ? "sending now" : stored;
   text.textContent = `${upload.original_name} (${readableSize(upload.size_bytes)}): ${state}`;
 
-  const resume = document.createElement("button");
-  resume.type = "button";
-  resume.textContent = "Resume";
+  const resume = button("Resume", () => chooseFileToResume(upload));
   resume.disabled = active !== null;
-  resume.addEventListener("click", () => chooseFileToResume(upload));
-
-  const cancel = document.createElement("button");
-  cancel.type = "button";
-  cancel.textContent = "Cancel upload";
-  cancel.addEventListener("click", () => cancelUpload(upload));
-
-  row.append(text, resume, cancel);
+  row.append(text, resume, button("Cancel upload", () => cancelUpload(upload)));
   return row;
 }
 
@@ -206,6 +257,10 @@ async function verifyFile(file) {
 
 $("upload-form").addEventListener("submit", submitUpload);
 $("pause-button").addEventListener("click", () => active?.controller.abort("pause"));
+$("new-folder").addEventListener("click", () => createFolder(refreshFiles));
+$("owner").addEventListener("change", switchOwner);
+addEventListener("hashchange", refreshFiles);
+refreshOwners();
 refreshHealth();
 refreshFiles();
 refreshUploads();
