@@ -29,14 +29,14 @@ Local run: **326 passed in 244.34 seconds** (four parallel workers, each test fi
 
 ## Convergence
 
-`test_random_work_with_random_breaks_always_converges` lets two devices write, rename and delete files and folders 25 times in a random order. Six of ten syncs lose a request or an answer at a random call, and the program is then restarted from `state.db`. Afterwards the test requires that
+`test_random_work_with_random_breaks_always_converges` lets two devices write, rename and delete files and folders 25 times in a random order. About six of ten steps are followed by a sync in which one randomly chosen kind of call is set to fail, before it arrives or after it was done. If that breaks the sync, the program is restarted from `state.db`. Afterwards the test requires that
 
 - both folders have the same tree and the same bytes,
 - the vault shows exactly the same,
 - every content that was on a disk when a sync finished is still in some version,
 - the consistency check finds no missing and no orphaned object.
 
-The normal run uses three random seeds. Sixty other seeds were run once by hand before the last changes of the engine, and thirty more after them. All converged.
+The normal run uses the random seeds 0 to 2. Seeds 0 to 59 were run once by hand while the engine was being written, before the third rule above was part of the test. Seeds 0 to 29 were run again with the engine of this release and all four rules. All converged.
 
 ## Deliberate mistakes
 
