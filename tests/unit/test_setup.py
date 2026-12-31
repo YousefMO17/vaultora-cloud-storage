@@ -1,5 +1,8 @@
 """Settings, secrets generation and the shared fixture file."""
 
+import json
+import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,6 +14,7 @@ import pytest
 from app.config import load_settings
 
 ROOT = Path(__file__).resolve().parents[2]
+EXAMPLE = (ROOT / ".env.example").read_text("utf-8")
 
 COMPLETE = {
     "DATABASE_URL": "postgresql://x",
@@ -59,3 +63,20 @@ def test_powershell_helper_passes_a_single_argument_whole(tmp_path):
     result = subprocess.run(command, capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert (tmp_path / ".env").exists()
+
+
+def test_every_service_with_our_image_can_build_it():
+    """Regression: a clean machine tried to download the worker's image and failed."""
+    result = subprocess.run(
+        ["docker", "compose", "config", "--format", "json"],
+        cwd=ROOT,
+        env=os.environ
+        | {name: "x" for name in re.findall(r"^(\w+)=CHANGE_ME", EXAMPLE, flags=re.MULTILINE)},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    services = json.loads(result.stdout)["services"]
+    ours = [s for s in services.values() if s["image"].startswith("vaultora-api")]
+    assert len(ours) == 2
+    assert all("build" in service for service in ours)

@@ -5,14 +5,19 @@
   Each milestone gets its own copy of the code (a Git worktree of its tag), its own
   .env, Compose project, port and volumes. Switching stops containers. It never
   deletes a volume and never moves data between versions.
+
+  "practice" makes a disposable copy that you may edit and break. It has its own
+  project name, port, volumes and image, so the released copy never notices.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\scripts\milestone.ps1 list
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File .\scripts\milestone.ps1 start 1
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File .\scripts\milestone.ps1 practice 1
 #>
 param(
     [Parameter(Position = 0)]
-    [ValidateSet('list', 'prepare', 'start', 'stop', 'status')]
+    [ValidateSet('list', 'prepare', 'start', 'stop', 'status', 'practice')]
     [string]$Command = 'list',
 
     [Parameter(Position = 1)]
@@ -59,6 +64,38 @@ function Initialize-Milestone([string]$tag) {
     $folder
 }
 
+function Write-Utf8([string]$path, [string]$text) {
+    # Windows PowerShell adds a marker to UTF-8 files that Compose rejects in .env.
+    [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false))
+}
+
+function Initialize-Practice([string]$tag) {
+    $number = [int]$tag.Split('.')[1]
+    $folder = Join-Path $root (Join-Path '.milestones' ('practice-m{0:d2}' -f $number))
+    if (Test-Path $folder) { return $folder }
+
+    git -C $root worktree add --quiet --detach $folder $tag
+    if ($LASTEXITCODE -ne 0) { throw "Could not create a practice copy of $tag." }
+    python (Join-Path $folder 'scripts/init_env.py') | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create .env.' }
+    $envFile = Join-Path $folder '.env'
+    $port = 8090 + $number
+    Write-Utf8 $envFile ((Get-Content $envFile -Raw) -replace 'VAULTORA_PORT=\d+', "VAULTORA_PORT=$port")
+
+    # Compose reads compose.override.yaml by itself, after compose.yaml.
+    # A private image name keeps practice edits out of the released image.
+    $config = docker compose --project-directory $folder config --format json | ConvertFrom-Json
+    $lines = @("name: vaultora-practice-m{0:d2}" -f $number; 'services:')
+    foreach ($service in $config.services.PSObject.Properties) {
+        if ($service.Value.image -like 'vaultora-api:*') {
+            $lines += "  $($service.Name):"
+            $lines += "    image: vaultora-api:practice-m{0:d2}" -f $number
+        }
+    }
+    Write-Utf8 (Join-Path $folder 'compose.override.yaml') (($lines -join "`n") + "`n")
+    $folder
+}
+
 $released = @(Get-Released)
 
 if ($Command -eq 'list') {
@@ -78,6 +115,15 @@ if ($released -notcontains $tag) { throw "Milestone $Milestone has no release ta
 
 if ($Command -eq 'prepare') {
     "Ready to run in $(Initialize-Milestone $tag)"
+    return
+}
+
+if ($Command -eq 'practice') {
+    $folder = Initialize-Practice $tag
+    docker compose --project-directory $folder up --detach --build --wait
+    if ($LASTEXITCODE -ne 0) { throw 'Could not start the practice copy.' }
+    "Practice copy is ready: http://$(docker compose --project-directory $folder port api 8000)"
+    "Edit it freely in $folder"
     return
 }
 

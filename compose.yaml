@@ -2,6 +2,8 @@ name: vaultora-m02
 
 # The API and the worker run the same code with the same settings.
 x-app: &app
+  # Both services need the build line. Without it, Compose tries to download the image.
+  build: ./services/api
   image: vaultora-api:0.2.0
   environment:
     DATABASE_URL: postgresql://vaultora_app:${POSTGRES_APP_PASSWORD:?run the init command first}@db:5432/vaultora
@@ -25,7 +27,6 @@ x-app: &app
 services:
   api:
     <<: *app
-    build: ./services/api
     ports:
       - "${VAULTORA_BIND:-127.0.0.1}:${VAULTORA_PORT:-8082}:8000"
     networks: [edge, backend]
