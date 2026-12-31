@@ -28,5 +28,5 @@ The device is a small Python program without extra packages. It is a **simulatio
 - A deletion is only sent for a version that this device has really held. If the file has changed on the server since, the edit wins and the file comes back.
 - A changed file is recognised by its size and time, and then read. A program that changes a file and restores both would not be noticed.
 - Names that some systems do not allow are not downloaded, and reported. The server's names are never trusted as paths.
-- If both sides changed the same file, the last one that is sent becomes current and the other stays in the history. **Nobody is asked.** That is milestone 06.
+- If both sides changed the same file, the last one that is sent becomes current and the other stays in the history. **Nobody is asked.** Changed in milestone 06, see [decision 19](0019-an-edit-names-its-base.md).
 - Looking for changes means scanning the whole folder. With 500 files a quiet round took 0.17 seconds.

@@ -1,12 +1,12 @@
 # Architecture and guarantees
 
-This page describes milestone 05 as implemented.
+This page describes milestone 06 as implemented.
 
 ## Parts
 
 | Service | Process | Image | Internal port | Host port | Stored state | Health signal |
 |---|---|---|---|---|---|---|
-| `api` | uvicorn running FastAPI | built from `services/api` | 8000 | `127.0.0.1:8085` | none | `/health/ready` |
+| `api` | uvicorn running FastAPI | built from `services/api` | 8000 | `127.0.0.1:8086` | none | `/health/ready` |
 | `worker` | `python -m app.worker` | the same image | none | none | none | a cleanup round succeeded in the last three minutes |
 | `migrate` | `python -m app.migrate`, then it exits | the same image | none | none | none | exit code 0 |
 | `db` | PostgreSQL 18.7 | `postgres:18.7-trixie` | 5432 | none | volume `db-data` | `pg_isready` over TCP |
@@ -47,6 +47,27 @@ Every change of a file or a folder gets the owner's next number, in the same tra
 | `device/__main__.py` | The command line, waiting and trying again |
 
 The web page keeps no copy. It asks every three seconds whether anything has changed and then draws the list again.
+
+## Conflicts
+
+![A conflict](images/conflict.svg)
+
+Every upload of the page and of a device names the version it was made from. If that is not the current one any more, somebody else was faster, and the bytes are stored beside the original as `name (conflict from device).ending`. A row in `conflicts` connects the two. See decisions [19](decisions/0019-an-edit-names-its-base.md) and [20](decisions/0020-a-late-edit-becomes-a-second-file.md).
+
+![The comparison](images/base-check.svg)
+
+| Case | Result |
+|---|---|
+| Both changed the same version | Two files, one open conflict |
+| Both added a file with the same name | The same |
+| Both made the same change | No conflict |
+| Renamed here, edited there | The edit follows the file to its new name |
+| Deleted here, edited there | The edit wins and the file comes back |
+| A renamed file meets a new one with that name | Two files, one open conflict. Neither becomes a version of the other |
+
+A conflict ends only with an answer: keep the original, keep the other one, or keep both. The answer names the two versions that were compared, and is refused if either has changed since. See [decision 21](decisions/0021-a-decision-names-what-it-compared.md).
+
+![The three answers](images/conflict-decisions.svg)
 
 ## Versions
 
@@ -147,6 +168,8 @@ The API itself accepts up to 10 MiB in one request and up to 2 GiB in parts.
 - A listed file had its bytes accepted by the object store before it was listed. A large file was also read back and matched.
 - An object is never overwritten. A new upload, a restore or a rename cannot damage an older version.
 - A client that follows the cursor sees every change, in order. A change that is still being written cannot be skipped.
+- An upload that names its base never replaces a version that its sender has not seen. Neither does a deletion that names a version, nor the answer to a conflict.
+- Both halves of a conflict stay ordinary files until somebody decides. Every answer leaves both contents reachable for 30 days.
 - An upload with an `Idempotency-Key` becomes at most one version within 30 days.
 - Devices that keep syncing end with the same folders, the same files and the same bytes. This was tested with random work and random breaks.
 - A device replaces or removes a file only if it still has the content that the device has seen there.
@@ -163,10 +186,14 @@ The API itself accepts up to 10 MiB in one request and up to 2 GiB in parts.
 
 ## Not guaranteed
 
-- **Overwriting gives no warning.** Two people or devices that edit the same file replace each other's current version. Both texts stay in the history. Milestone 06 is about noticing it.
+- **An upload without a base still replaces without a warning**, for clients of earlier milestones. The replaced version stays in the history.
+- **Nothing is merged.** The page marks different lines of small text files. A person combines them.
+- **Names are not compared.** Two devices that rename one file to different names end with the later name.
+- **Restoring an old version does not check for a newer one.** The dialog reads the list when it opens. A version that arrives while it is open is replaced and stays in the history.
+- **At most 100 open conflicts are listed**, the oldest first. The next ones appear when these are decided.
+- **The name of a device is its own claim.** It is a label, like the owner.
 - **The web page sends no `Idempotency-Key`.** A small upload that a person repeats there after a lost answer creates one more version.
 - **Devices are not told at once.** They ask. With `--watch 5` a change arrives up to five seconds later.
-- **A deletion can still pass an edit** that reached the server in the moment between the device's question and its deletion. The file is then in the trash with all versions.
 - **A device cannot hold two names that differ only in upper and lower case**, or names that Windows forbids. It reports them and leaves them on the server.
 - **Empty files that are renamed on a device** become new files, because their content identifies nothing.
 - **Every version costs its full size.** There is no comparison with the version before.

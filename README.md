@@ -3,15 +3,17 @@
 <p align="center">A file storage platform built in ten milestones, one tested step at a time.</p>
 <p align="center"><a href="https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml"><img src="https://github.com/YousefMO17/vaultora-cloud-storage/actions/workflows/ci.yml/badge.svg" alt="CI status"></a></p>
 
-**Status: milestone 05 of 10.** Two simulated devices keep a folder each equal to one vault, work without a connection, and end up with the same bytes. Every upload of the same name is kept as a version, deleted files wait in a trash, and large files survive a lost connection. It runs on one machine as a local lab. It is not a hosted service and it has no user accounts yet.
+**Status: milestone 06 of 10.** Two devices can edit the same file without a connection. Both results are kept, on both devices, until somebody chooses. Nothing is overwritten silently. Every upload of the same name is kept as a version, deleted files wait in a trash, and large files survive a lost connection. It runs on one machine as a local lab. It is not a hosted service and it has no user accounts yet.
 
-![The web page beside the folders of two devices. All three show the same files](docs/images/two-devices.png)
+![Two versions of one file side by side, with the different lines marked and a button under each](docs/images/conflict-dialog.png)
 
-**[Watch the 37-second demo](docs/media/vaultora-05-demo.mp4)**: two devices lose the server, keep working and find each other again. Earlier: [a file is overwritten and comes back](docs/media/vaultora-04-demo.mp4), [moving 33 MiB by changing one row](docs/media/vaultora-03-demo.mp4), [an upload that survives a killed API](docs/media/vaultora-02-demo.mp4).
+**[Watch the 42-second demo](docs/media/vaultora-06-demo.mp4)**: two devices edit one file offline, and nobody loses a word. Earlier: [two devices find each other again](docs/media/vaultora-05-demo.mp4), [a file is overwritten and comes back](docs/media/vaultora-04-demo.mp4), [moving 33 MiB by changing one row](docs/media/vaultora-03-demo.mp4), [an upload that survives a killed API](docs/media/vaultora-02-demo.mp4).
 
 ## What works today
 
 - Upload, list and download through a web page or the HTTP API.
+- **Conflicts are noticed, not decided.** Every edit names the version it was made from. If somebody else was faster, the edit is kept beside the original, and the page shows both with their differences marked.
+- **Three answers**, in the page or on the command line: keep the original, keep the other one, keep both. An answer about a version that has changed meanwhile is refused.
 - **Device sync.** A small program keeps a folder equal to the vault, in both directions: new, changed, renamed and deleted files and folders. Two of them converge.
 - **A change feed** answers "what is new since my last question?" with one request. It never skips a change and needs no special case after a long time offline.
 - **A lost answer causes no duplicate.** Each upload of a device carries a number, so the server recognises a repetition.
@@ -44,6 +46,10 @@ Folders and versions exist only in PostgreSQL. An object is written once and nev
 |---|---|
 | [Runtime](docs/images/runtime.svg) | Containers, networks, ports and volumes |
 | [Data model](docs/images/data-model.svg) | The tables of this release |
+| [A conflict](docs/images/conflict.svg) | Two edits of version 1, and what becomes of them |
+| [The comparison](docs/images/base-check.svg) | How the server decides whether an upload is a conflict |
+| [The three answers](docs/images/conflict-decisions.svg) | What each one does with both files |
+| [A late decision](docs/images/late-decision.svg) | Why an answer names the versions it compared |
 | [Change feed](docs/images/change-feed.svg) | Each item once, in its state of now |
 | [Order of changes](docs/images/change-order.svg) | How a device could miss a change, and why it cannot |
 | [Three descriptions](docs/images/three-states.svg) | How a device knows which side has changed |
@@ -76,7 +82,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\vaultora.ps1 init
 powershell -ExecutionPolicy Bypass -File .\scripts\vaultora.ps1 start
 ```
 
-Open <http://127.0.0.1:8085>. Run `python scripts/make_fixture.py` to create `fixtures/notes.txt` (13 bytes) and `fixtures/big.bin` (33 MiB, five parts).
+Open <http://127.0.0.1:8086>. Run `python scripts/make_fixture.py` to create `fixtures/notes.txt` (13 bytes) and `fixtures/big.bin` (33 MiB, five parts).
 
 `init` writes a local `.env` with random passwords. On Linux, the same two steps are `python scripts/init_env.py` and `docker compose up --detach --build --wait`.
 
@@ -113,6 +119,20 @@ Now create, edit, rename or delete files in `devices/laptop` with any program. `
 | `python -m device compare devices/laptop devices/desktop` | Reads every byte of both folders and lists the differences |
 | `python -m device status devices/laptop` | Shows what the device remembers |
 
+### Try a conflict
+
+Stop both devices with `Ctrl+C`, change the same file in both folders, and sync them one after the other. The second one says `conflict`. Open the page, or stay on the command line:
+
+```powershell
+python -m device conflicts devices/desktop
+```
+
+```powershell
+python -m device resolve devices/desktop --file notes.txt --keep both
+```
+
+`--file` is the path of either half inside the folder. `--keep` is `original`, `other` or `both`.
+
 Use new, empty folders. **A device deletes in the vault what you delete in its folder.** The file is then in the trash.
 
 ### Run an earlier milestone
@@ -130,7 +150,7 @@ Releases never share or move data. To continue with your files from an earlier m
 
 | Request | Result |
 |---|---|
-| `POST /api/uploads` | Starts a large upload from JSON `name` and `size_bytes`. Returns the part size and count |
+| `POST /api/uploads` | Starts a large upload from JSON `name` and `size_bytes`, with an optional `base` and `device`. Returns the part size and count |
 | `PUT /api/uploads/{id}/parts/{n}` | Stores one part. Needs `Content-Length` and `X-Part-SHA256` |
 | `GET /api/uploads/{id}` | Shows which parts arrived |
 | `GET /api/uploads` | Lists unfinished uploads |
@@ -138,13 +158,15 @@ Releases never share or move data. To continue with your files from an earlier m
 | `DELETE /api/uploads/{id}` | Cancels an unfinished upload and removes its parts |
 | `GET /api/changes?cursor=&limit=` | What has changed since `cursor`, each item once. Without a cursor: everything. `cursor=now`: only a cursor |
 | `GET /api/operations/{id}` | What an upload with this `Idempotency-Key` has made, or 404 |
-| `POST /api/files?folder_id=` | Stores a file of up to 10 MiB in one request, or its next version. With an `Idempotency-Key` header, repeating it is safe |
+| `POST /api/files?folder_id=&base=&device=` | Stores a file of up to 10 MiB in one request, or its next version. `base` is `new` or `{file id}:{version}`: with it, nothing unseen is replaced, and `conflict_of` in the answer names the other half. With an `Idempotency-Key` header, repeating it is safe |
+| `GET /api/conflicts` | Lists open conflicts with both files, the oldest first |
+| `POST /api/conflicts/{id}/resolve` | Ends one. Needs `keep` (`original`, `other`, `both`), `original_version` and `other_version` |
 | `GET /api/files?folder_id=&limit=&cursor=` | Lists one folder, newest first. `X-Next-Cursor` leads to the next page |
 | `PATCH /api/files/{id}` | Changes `name`, `folder_id` or both |
 | `GET /api/files/{id}/content?version=` | Downloads the bytes of the current or of an older version |
 | `GET /api/files/{id}/versions` | Lists the versions, newest first |
 | `POST /api/files/{id}/versions/{n}/restore` | Makes the content of version `n` current again, as a new version |
-| `DELETE /api/files/{id}` | Moves a file to the trash |
+| `DELETE /api/files/{id}?version=` | Moves a file to the trash. With a version, only if it is the current one |
 | `GET /api/trash` | Lists deleted files, their old place and when they expire |
 | `POST /api/trash/{id}/restore` | Brings a file back. Accepts a new `name` if the old one is taken |
 | `DELETE /api/trash/{id}` | Deletes a file and its versions for good |
@@ -161,12 +183,13 @@ Without `folder_id` or `parent_id`, a request means the top level. Every respons
 
 ## Tests
 
-252 automated tests run on every push: 101 unit, 132 integration against real PostgreSQL and RustFS containers, and 19 in a real browser. They kill the API and the database in the middle of an upload, upgrade old databases, save one name five times at the same moment, damage a backup on purpose and restore an undamaged one. Two devices do random work with random network breaks, and must end up equal. See [test evidence](docs/evidence/milestone-05.md) for what was run, where, and what is not covered.
+392 automated tests run on every push: 139 unit, 223 integration against real PostgreSQL and RustFS containers, and 30 in a real browser. They kill the API and the database in the middle of an upload, upgrade old databases, damage a backup on purpose and restore an undamaged one. Eight edits of the same version arrive together, and all eight must survive. Two devices do random work with random network breaks: they must end up equal, and nothing that nobody replaced by hand may be missing. See [test evidence](docs/evidence/milestone-06.md) for what was run, where, and what is not covered.
 
 ## Known limits
 
 - **One copy of the data.** Everything is on one disk of one machine. This is not high availability. Versions are not a backup, and a backup only helps when you make one and move it to another disk.
-- **Overwriting gives no warning.** If two devices edit the same file, the later one becomes current. Both are in the history. Milestone 06 is about this.
+- **Nothing is merged for you.** Vaultora keeps both edits and shows the different lines of small text files. Combining them is your work.
+- **A client that names no base still overwrites**, as in earlier milestones. The page and the device of this release always name it.
 - **The devices are a simulation.** They run on the same machine as the vault and were tested on Windows and Linux. They have no installer, and they ask for changes instead of being told.
 - **Every version costs its full size**, and nothing limits their number within the 30 days.
 - **No sign-in.** The owner is a cookie that anyone can change, so anyone who can open the page can read every file. That is why it listens on `127.0.0.1` only.
@@ -179,7 +202,7 @@ Without `folder_id` or `parent_id`, a request means the top level. Every respons
 
 ## Roadmap
 
-01 working file journey · 02 large, resumable uploads · 03 folders and consistency checks · 04 versions and recovery · 05 device sync (this release) · 06 offline conflicts · 07 collaborative editing · 08 sharing and authorization · 09 resilience and cost · 10 integrated platform
+01 working file journey · 02 large, resumable uploads · 03 folders and consistency checks · 04 versions and recovery · 05 device sync · 06 offline conflicts (this release) · 07 collaborative editing · 08 sharing and authorization · 09 resilience and cost · 10 integrated platform
 
 ## Engineering notes
 

@@ -137,3 +137,25 @@ Problems that actually happened while building Vaultora, in order. 1 to 6 belong
 - **Cause:** for every file, the device read the whole table of agreements from SQLite. 500 files meant 500 × 500 rows. With 5,000 files it would have been about a hundred times more work, not ten.
 - **Fix:** the agreements are kept in memory and written to the file when they change. The same round then took 172 ms.
 - **Regression tests:** `test_a_quiet_round_does_not_ask_the_file_again_for_every_item` counts SQL statements instead of time. `test_memory_and_file_say_the_same` checks the risk that the fix brought in.
+
+## 20. After five milestones nothing new could start
+
+- **Symptom:** the full test run ended with errors in files that had not been touched. Alone, each of them passed. The next run failed in other files.
+- **Cause:** the output of Docker said it: `all predefined address pools have been fully subnetted`. Every Compose project uses two networks, and `stop` keeps them. Nine stopped milestones and practice copies held 18 networks, and the tests needed more than was left. A user who prepares a few more copies would have met the same message at `start`.
+- **Fix:** `milestone.ps1` now uses `down` where it used `stop`. That removes containers and networks, which hold no files. Volumes stay.
+- **Regression test:** none. Checked by hand: the list of volumes was the same before and after, and the full run then passed.
+- **Lesson:** "it passes alone" is a clue about the environment, not a reason to run it again until it is green.
+
+## 21. A renamed file could swallow a new one with the same name
+
+- **Symptom:** none reported. Found by reading the code of milestone 05 while adding the base. It is present in v0.5.0.
+- **Cause:** a file is renamed to `b.txt` in the web page. On the laptop, somebody has just written their own `b.txt`. The device connected the renamed file with the path, so the new text was sent as its next version. Two unrelated files became one, and the older text was only in the history.
+- **Fix:** if the content at the new place is different, the device drops the agreement. Its file is sent as a new one, and the server keeps both and asks.
+- **Regression test:** `test_a_renamed_file_meets_a_new_one_with_that_name`.
+
+## 22. The page could have replaced a file in the folder before
+
+- **Symptom:** none. Found in a review before the release.
+- **Cause:** the page remembered which files its list shows, by name. After opening another folder, the old list stays on the screen until the new one arrives. An upload in that moment took the id of a file with the same name from the previous folder. The server follows an id, so it would have made a new version there.
+- **Fix:** the base is used only if the listed file belongs to the folder that is open. Otherwise the page says `new`, and the worst result is a question.
+- **Regression test:** `test_a_name_in_the_previous_folder_does_not_count` holds the list back and uploads.
