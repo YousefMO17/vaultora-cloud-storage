@@ -88,6 +88,18 @@ storage_cleared                  the next round after the outage removes the par
 
 [`vaultora-02-demo.mp4`](../media/vaultora-02-demo.mp4) records the real page in real time. The API is stopped with `docker compose kill` during the recording, and the upload speed is limited to 4 MB/s. The captions were added afterwards.
 
+## A fresh clone
+
+The published repository was cloned into an empty folder and started by following the README, with the base images already downloaded.
+
+| Step | Observed |
+|---|---|
+| Clone, `init`, `start` | All four services healthy after 18 seconds |
+| Upload `big.bin` in parts | SHA-256 equal to the original |
+| `stop`, then `up`; `down`, then `up` | The file and the two stored parts of an unfinished upload are still there |
+| Copy both volumes while stopped, restore them into a separate project | The restored copy returns the same file, and the unfinished upload was completed there. The original kept its own state |
+| `vaultora.ps1 test` | 113 passed in 98.66 seconds |
+
 ## Not covered
 
 - A file of the full 2 GiB. The largest file sent was 500 MiB.
