@@ -19,6 +19,7 @@ from .limits import check_declared_length, upload_slot
 from .migrate import require_current_schema
 from .observability import configure_logging, request_id_var
 from .services import build_services
+from .trash_routes import router as trash_router
 from .upload_routes import router as upload_router
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -45,8 +46,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     log.info("shutdown_complete")
 
 
-app = FastAPI(title="Vaultora", version="0.3.0", lifespan=lifespan)
-for router in (file_router, folder_router, upload_router):
+app = FastAPI(title="Vaultora", version="0.4.0", lifespan=lifespan)
+for router in (file_router, folder_router, trash_router, upload_router):
     app.include_router(router)
 
 

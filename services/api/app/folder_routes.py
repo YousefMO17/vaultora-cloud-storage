@@ -84,5 +84,11 @@ def change_folder(
 
 
 @router.delete("/folders/{folder_id}", status_code=204)
-def delete_folder(request: Request, owner: CurrentOwner, folder_id: UUID) -> None:
-    folders(request).delete(owner.id, folder_id)
+def delete_folder(
+    request: Request, owner: CurrentOwner, folder_id: UUID, with_contents: bool = False
+) -> None:
+    """Refuses a folder that is not empty, unless the client says it knows."""
+    if with_contents:
+        request.app.state.services.trash.put_folder(owner.id, folder_id)
+    else:
+        folders(request).delete(owner.id, folder_id)

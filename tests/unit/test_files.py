@@ -32,29 +32,36 @@ class FakeObjects:
 
 
 class FakeMetadata:
-    """insert_error is raised by insert; commits_anyway mimics a lost COMMIT reply."""
+    """publish_error is raised by publish; commits_anyway mimics a lost COMMIT reply."""
 
     def __init__(self, calls):
         self.calls = calls
         self.rows = {}
-        self.insert_error = None
+        self.publish_error = None
         self.commits_anyway = False
-        self.fail_get = False
+        self.fail_ask = False
 
-    def insert(self, *, file_id, **values):
-        self.calls.append("insert")
-        if self.insert_error is None or self.commits_anyway:
-            self.rows[file_id] = FileRecord(id=file_id, created_at=datetime.now(UTC), **values)
-        if self.insert_error:
-            raise self.insert_error
-        return self.rows[file_id]
+    def publish(self, *, object_key, **values):
+        self.calls.append("publish")
+        if self.publish_error is None or self.commits_anyway:
+            now = datetime.now(UTC)
+            self.rows[object_key] = FileRecord(
+                id=uuid4(),
+                version=1,
+                created_at=now,
+                changed_at=now,
+                object_key=object_key,
+                **values,
+            )
+        if self.publish_error:
+            raise self.publish_error
+        return self.rows[object_key]
 
-    def get(self, owner_id, file_id):
-        self.calls.append("get")
-        if self.fail_get:
+    def is_referenced(self, object_key):
+        self.calls.append("ask")
+        if self.fail_ask:
             raise DependencyUnavailable("down")
-        row = self.rows.get(file_id)
-        return row if row and row.owner_id == owner_id else None
+        return object_key in self.rows
 
 
 @pytest.fixture
@@ -67,7 +74,7 @@ def parts():
 def test_upload_writes_bytes_before_metadata(parts):
     service, metadata, objects, calls = parts
     record = service.upload(OWNER, None, "notes.txt", "text/plain", io.BytesIO(NOTES))
-    assert calls == ["put", "insert"]
+    assert calls == ["put", "publish"]
     assert objects.data[record.object_key] == NOTES
     assert record.size_bytes == 13
     assert record.sha256 == hashlib.sha256(NOTES).hexdigest()
@@ -84,16 +91,16 @@ def test_failed_object_write_never_reaches_the_database(parts):
 
 def test_rejected_row_deletes_the_new_object(parts):
     service, metadata, objects, calls = parts
-    metadata.insert_error = ValueError("constraint")
+    metadata.publish_error = ValueError("constraint")
     with pytest.raises(ValueError):
         service.upload(OWNER, None, "notes.txt", None, io.BytesIO(NOTES))
-    assert calls == ["put", "insert", "get", "delete"]
+    assert calls == ["put", "publish", "ask", "delete"]
     assert objects.data == {}
 
 
 def test_lost_commit_reply_keeps_the_bytes_of_a_committed_row(parts):
     service, metadata, objects, calls = parts
-    metadata.insert_error = DependencyUnavailable("connection lost during COMMIT")
+    metadata.publish_error = DependencyUnavailable("connection lost during COMMIT")
     metadata.commits_anyway = True
     with pytest.raises(DependencyUnavailable):
         service.upload(OWNER, None, "notes.txt", None, io.BytesIO(NOTES))
@@ -103,8 +110,8 @@ def test_lost_commit_reply_keeps_the_bytes_of_a_committed_row(parts):
 
 def test_unknown_commit_outcome_keeps_a_possible_orphan(parts):
     service, metadata, objects, calls = parts
-    metadata.insert_error = DependencyUnavailable("down")
-    metadata.fail_get = True
+    metadata.publish_error = DependencyUnavailable("down")
+    metadata.fail_ask = True
     with pytest.raises(DependencyUnavailable):
         service.upload(OWNER, None, "notes.txt", None, io.BytesIO(NOTES))
     assert "delete" not in calls

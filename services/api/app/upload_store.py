@@ -11,7 +11,7 @@ from psycopg.rows import class_row
 from .database import Database
 from .errors import UploadClosed, UploadIncomplete, UploadNotFound
 from .folders import explained, lock_tree
-from .metadata import insert_file
+from .metadata import publish
 
 SELECT_UPLOAD = """
     SELECT id, owner_id, folder_id, original_name, content_type, size_bytes, part_bytes,
@@ -203,9 +203,8 @@ class UploadStore:
             ).fetchone()
             # No row: another request finished the same upload a moment ago.
             if changed:
-                insert_file(
+                publish(
                     conn,
-                    file_id=upload.id,
                     owner_id=upload.owner_id,
                     folder_id=changed[0],
                     original_name=upload.original_name,

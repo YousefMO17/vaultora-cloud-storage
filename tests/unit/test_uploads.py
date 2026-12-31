@@ -107,7 +107,7 @@ class FakeObjects:
 
 
 class FakeMetadata:
-    def get(self, owner_id, upload_id):
+    def get_by_key(self, object_key):
         return "the file"
 
 

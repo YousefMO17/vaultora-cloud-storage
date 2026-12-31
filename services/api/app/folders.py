@@ -78,7 +78,7 @@ class FolderStore:
     def path(self, owner_id: UUID, folder_id: UUID) -> list[Folder]:
         """The folder and everything above it, from the top down."""
         with self._database.transaction() as conn:
-            return _path(conn, owner_id, folder_id)
+            return path_of(conn, owner_id, folder_id)
 
     def list(
         self, owner_id: UUID, parent_id: UUID | None, cursor: str | None, limit: int
@@ -87,7 +87,7 @@ class FolderStore:
         after = decode_cursor(cursor, 1)[0] if cursor else ""
         with self._database.transaction() as conn:
             if parent_id is not None:
-                _path(conn, owner_id, parent_id)
+                path_of(conn, owner_id, parent_id)
             rows = (
                 conn.cursor(row_factory=class_row(Folder))
                 .execute(
@@ -103,11 +103,11 @@ class FolderStore:
         with explained(), self._database.transaction() as conn:
             # Without the lock, "A into B" and "B into A" could both pass the check.
             lock_tree(conn, owner_id)
-            current = _path(conn, owner_id, folder_id)[-1]
+            current = path_of(conn, owner_id, folder_id)[-1]
             name = check_name(changes["name"]) if "name" in changes else current.name
             parent_id = changes.get("parent_id", current.parent_id)
             if parent_id is not None:
-                above = _path(conn, owner_id, parent_id)
+                above = path_of(conn, owner_id, parent_id)
                 if folder_id in {folder.id for folder in above}:
                     raise FolderLoop("A folder cannot move into itself or below itself.")
             changed = (
@@ -158,7 +158,7 @@ def equals(column: str, value: UUID | None) -> str:
     return f"{column} IS NULL" if value is None else f"{column} = %(value)s"
 
 
-def _path(conn: psycopg.Connection, owner_id: UUID, folder_id: UUID) -> list[Folder]:
+def path_of(conn: psycopg.Connection, owner_id: UUID, folder_id: UUID) -> list[Folder]:
     folders = (
         conn.cursor(row_factory=class_row(Folder))
         .execute(

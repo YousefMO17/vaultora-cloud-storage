@@ -50,10 +50,13 @@ def test_an_old_database_is_upgraded_only_when_asked(old, released):
     assert old.sql("SELECT to_regclass('folders') IS NULL") == "t"
 
     old.migrate("python", "-m", "app.migrate", "--adopt", str(released))
-    assert versions(old) == "1,2,3,4"
+    assert versions(old) == "1,2,3,4,5,6,7"
     owner = "00000000-0000-4000-8000-000000000001"
-    assert old.sql("SELECT id, original_name, size_bytes, owner_id, folder_id FROM files") == (
-        f"{FILE}|old.txt|3|{owner}|"
+    assert old.sql("SELECT id, original_name, current_version, owner_id, folder_id FROM files") == (
+        f"{FILE}|old.txt|1|{owner}|"
+    )
+    assert old.sql("SELECT file_id, number, object_key, size_bytes FROM versions") == (
+        f"{FILE}|1|files/{FILE}|3"
     )
     uploads = [UPLOAD] if released == 2 else []
     assert old.sql("SELECT owner_id FROM uploads").splitlines() == [owner for _ in uploads]
@@ -68,6 +71,7 @@ def test_running_again_changes_nothing(lab):
     before = lab.migrate(*STATUS)
     assert [line.split()[1] for line in before.splitlines()] == [
         "files", "uploads", "owners_and_folders", "listing_index",
+        "versions", "trash", "one_file_per_name",
     ]  # fmt: skip
     assert '"ran": []' in lab.migrate("python", "-m", "app.migrate")
     assert lab.migrate(*STATUS) == before
@@ -110,3 +114,37 @@ def test_the_api_knows_no_admin_password(lab):
         names = lab.compose("exec", "-T", service, "sh", "-c", "env | cut -d= -f1").split()
         assert "DATABASE_URL" in names
         assert not any("ADMIN" in name or "MIGRATE" in name for name in names)
+
+
+def test_a_vault_of_version_03_keeps_every_file_and_every_byte():
+    """The jump to versions: equal names are told apart, and no file is lost or merged."""
+    stack = Lab()
+    owner = "00000000-0000-4000-8000-000000000001"
+    names = ["notes.txt", "notes.txt", "notes.txt", "README", "README", "alone.txt"]
+    ids = [f"{n}1111111-1111-4111-8111-111111111111" for n in range(len(names))]
+    rows = ", ".join(
+        f"('{file_id}', '{owner}', '{name}', 'files/{file_id}', {n}, repeat('a', 64), 'x/y',"
+        f" now() - interval '{n} hours')"
+        for n, (file_id, name) in enumerate(zip(ids, names, strict=True))
+    )
+    try:
+        stack.compose("up", "--detach", "--wait", "db")
+        stack.migrate("python", "-m", "app.migrate", "--target", "4")
+        stack.sql(
+            "INSERT INTO files (id, owner_id, original_name, object_key, size_bytes, sha256,"
+            f" content_type, created_at) VALUES {rows}"
+        )
+        stack.up()
+        found = stack.http.get("/api/files").json()
+        assert [(file["id"], file["size_bytes"], file["version"]) for file in found] == [
+            (file_id, n, 1) for n, file_id in enumerate(ids)
+        ]
+        # The newest file keeps the name. The others show which one they are.
+        assert [file["original_name"] for file in found] == [
+            "notes.txt", "notes (11111111).txt", "notes (21111111).txt",
+            "README", "README (41111111)", "alone.txt",
+        ]  # fmt: skip
+        keys = stack.sql("SELECT object_key FROM versions ORDER BY size_bytes").splitlines()
+        assert keys == [f"files/{file_id}" for file_id in ids]
+    finally:
+        stack.destroy()

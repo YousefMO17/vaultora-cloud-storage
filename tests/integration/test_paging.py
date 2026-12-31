@@ -14,20 +14,8 @@ FOLDERS = 20
 def crowded(lab):
     """Rows only, no objects: these tests are about the database."""
     ids = [lab.new_folder(f"folder {n:02}")["id"] for n in range(FOLDERS)]
-    values = ", ".join(f"({n}, '{folder}'::uuid)" for n, folder in enumerate(ids))
-    # Seven files share each moment, so the order needs more than the time.
-    lab.sql(
-        f"""
-        INSERT INTO files (id, owner_id, folder_id, original_name, object_key, size_bytes, sha256,
-                           content_type, created_at)
-        SELECT gen_random_uuid(), '00000000-0000-4000-8000-000000000001', f.id, 'file ' || n,
-               'synthetic/' || n, 1, repeat('0', 64), 'text/plain',
-               timestamptz '2026-01-01' + n / 7 * interval '1 second'
-        FROM generate_series(1, {ROWS}) AS n JOIN (VALUES {values}) AS f (place, id)
-          ON f.place = n % {FOLDERS}
-        """
-    )
-    lab.sql("ANALYZE files")
+    lab.fill(ids, ROWS)
+    lab.sql("ANALYZE files, versions")
     return ids
 
 
@@ -105,7 +93,7 @@ def test_the_index_reads_one_page_instead_of_the_whole_table(lab, crowded):
     used, touched = plan(lab, query, value=folder)
     assert "Index Scan" in used
     assert "Sort" not in used
-    assert touched == 101
+    assert touched == 202  # 101 files, and the current version of each.
 
     lab.sql("DROP INDEX files_newest_in_folder")
     try:
@@ -114,6 +102,7 @@ def test_the_index_reads_one_page_instead_of_the_whole_table(lab, crowded):
         lab.sql(
             "CREATE INDEX files_newest_in_folder"
             " ON files (owner_id, folder_id, created_at DESC, id DESC)"
+            " WHERE deleted_at IS NULL"
         )
     assert "Seq Scan" in used
     assert touched >= ROWS
@@ -128,11 +117,11 @@ def test_a_crowded_top_level_is_read_through_the_index_too(lab, crowded):
     )
     lab.sql("VACUUM ANALYZE files, folders")
     cursor = {"at": "'2026-01-01 00:20'", "id": "'80000000-0000-4000-8000-000000000001'"}
-    for query, values in (
-        (files.listing(None, False), {}),
-        (files.listing(None, True), cursor),
-        (folders.listing(None), {"after": "'many'"}),
+    for query, values, rows in (
+        (files.listing(None, False), {}, 202),
+        (files.listing(None, True), cursor, 202),
+        (folders.listing(None), {"after": "'many'"}, 101),
     ):
         used, touched = plan(lab, query, **values)
         assert "Sort" not in used, query
-        assert touched == 101, query
+        assert touched == rows, query

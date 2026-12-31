@@ -46,7 +46,7 @@ def test_database_crash_between_bytes_and_row_leaves_a_logged_orphan(lab):
     failed = lab.crash_database_during_upload("unlucky.txt")
     assert failed.status_code == 503
     events = lab.events(failed.headers["x-request-id"])
-    orphan_id = next(event["file_id"] for event in events if event["event"] == "orphan_possible")
-    assert lab.object_keys() - before == {f"files/{orphan_id}"}
+    orphan = next(event["object_key"] for event in events if event["event"] == "orphan_possible")
+    assert lab.object_keys() - before == {orphan}
     names = [file["original_name"] for file in lab.http.get("/api/files").json()]
     assert "unlucky.txt" not in names

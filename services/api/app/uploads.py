@@ -151,7 +151,7 @@ class UploadService:
             whole = self._verify(upload)
             self._uploads.finish(upload, whole)
             log.info("upload_completed", extra={"file_id": str(upload_id)})
-        return self._metadata.get(upload.owner_id, upload_id)
+        return self._metadata.get_by_key(upload.object_key)
 
     def _verify(self, upload: UploadRecord) -> str:
         try:

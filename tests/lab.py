@@ -6,6 +6,7 @@ import os
 import secrets
 import socket
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -91,6 +92,43 @@ class Lab:
 
     def migrate(self, *args: str, check: bool = True) -> str:
         return self.compose("run", "--rm", "-T", "migrate", *args, check=check)
+
+    def backup(self, *args: str) -> subprocess.CompletedProcess:
+        """Run scripts/backup.py against this lab and not against the learner's."""
+        return subprocess.run(
+            [sys.executable, "scripts/backup.py", *args],
+            cwd=ROOT,
+            env=self._env | {"COMPOSE_PROJECT_NAME": self.project},
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+
+    def key_of(self, file_id: str, version: int | None = None) -> str:
+        """Which object holds the bytes. The API never tells."""
+        number = version or f"(SELECT current_version FROM files WHERE id = '{file_id}')"
+        return self.sql(
+            f"SELECT object_key FROM versions WHERE file_id = '{file_id}' AND number = {number}"
+        )
+
+    def fill(self, folder_ids: list[str], count: int) -> None:
+        """Many rows, no objects. Seven files share each moment, so ties are common."""
+        places = ", ".join(f"({n}, '{folder}'::uuid)" for n, folder in enumerate(folder_ids))
+        self.sql(
+            f"""
+            WITH added AS (
+                INSERT INTO files (id, owner_id, folder_id, original_name, current_version,
+                                   created_at)
+                SELECT gen_random_uuid(), '00000000-0000-4000-8000-000000000001', f.id,
+                       'file ' || n, 1, timestamptz '2026-01-01' + n / 7 * interval '1 second'
+                FROM generate_series(1, {count}) AS n JOIN (VALUES {places}) AS f (place, id)
+                  ON f.place = n % {len(folder_ids)}
+                RETURNING id
+            )
+            INSERT INTO versions (file_id, number, object_key, size_bytes, sha256, content_type)
+            SELECT id, 1, 'synthetic/' || id, 1, repeat('0', 64), 'text/plain' FROM added
+            """
+        )
 
     def docker(self, *args: str) -> str:
         return subprocess.run(

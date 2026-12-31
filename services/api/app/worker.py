@@ -30,7 +30,7 @@ def main(once: bool) -> int:
     try:
         while True:
             try:
-                result = services.uploads.clean_up()
+                result = services.uploads.clean_up() | services.retention.run()
                 HEARTBEAT.touch()
                 if once or any(result.values()):
                     log.info("cleanup_round", extra={"result": result})

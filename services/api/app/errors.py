@@ -39,6 +39,16 @@ class FileNotFound(VaultoraError):
     code = "file_not_found"
 
 
+class VersionNotFound(VaultoraError):
+    status = 404
+    code = "version_not_found"
+
+
+class AlreadyCurrent(VaultoraError):
+    status = 409
+    code = "already_current"
+
+
 class ObjectMissing(VaultoraError):
     """Metadata exists but the bytes do not: our data is inconsistent."""
 

@@ -99,7 +99,8 @@ def test_worker_finishes_a_completion_whose_process_died(lab, upload):
     change_row(lab, upload, "status = 'completing', updated_at = now() - interval '10 minutes'")
     assert lab.put_part(upload, DATA, 1).status_code == 409
     assert '"recovered": 1' in lab.run_worker()
-    assert lab.http.get(f"/api/files/{upload['id']}/content").content == DATA
+    file_id = lab.complete(upload).json()["id"]  # Asking again only returns the result.
+    assert lab.http.get(f"/api/files/{file_id}/content").content == DATA
 
 
 def test_lost_parts_end_as_a_failed_upload_not_as_a_broken_file(lab, upload):
@@ -109,7 +110,8 @@ def test_lost_parts_end_as_a_failed_upload_not_as_a_broken_file(lab, upload):
     answer = lab.complete(upload)
     assert (answer.status_code, answer.json()["error"]["code"]) == (500, "verification_failed")
     assert status(lab, upload) == "failed"
-    assert lab.http.get(f"/api/files/{upload['id']}/content").status_code == 404
+    key = f"files/{upload['id']}"
+    assert lab.sql(f"SELECT count(*) FROM versions WHERE object_key = '{key}'") == "0"
 
 
 def test_idle_uploads_expire_and_fresh_ones_survive(lab, upload):

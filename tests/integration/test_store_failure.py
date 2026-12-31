@@ -4,7 +4,7 @@
 def test_missing_object_is_reported_without_hurting_other_files(lab):
     lost = lab.upload("lost.txt", b"lost").json()
     kept = lab.upload("kept.txt", b"kept").json()
-    lab.delete_object(f"files/{lost['id']}")
+    lab.delete_object(lab.key_of(lost["id"]))
 
     response = lab.http.get(f"/api/files/{lost['id']}/content")
     assert response.status_code == 500

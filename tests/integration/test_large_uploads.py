@@ -25,7 +25,8 @@ def test_parts_in_any_order_become_one_identical_file(lab, upload):
     done = lab.complete(upload)
     assert done.status_code == 201
     assert done.json()["sha256"] == sha(DATA)
-    assert lab.http.get(f"/api/files/{upload['id']}/content").content == DATA
+    assert lab.http.get(f"/api/files/{done.json()['id']}/content").content == DATA
+    assert lab.key_of(done.json()["id"]) == f"files/{upload['id']}"
     state = lab.http.get(f"/api/uploads/{upload['id']}").json()
     assert (state["status"], state["bytes_received"]) == ("completed", len(DATA))
     events = [event["event"] for event in lab.events(done.headers["x-request-id"])]
@@ -39,7 +40,8 @@ def test_repeated_and_parallel_completion_create_one_file(lab, upload):
         answers = list(pool.map(lambda _: lab.complete(upload), range(4)))
     assert [answer.status_code for answer in answers] == [201] * 4
     assert len({answer.text for answer in answers}) == 1
-    assert lab.sql(f"SELECT count(*) FROM files WHERE id = '{upload['id']}'") == "1"
+    key = f"files/{upload['id']}"
+    assert lab.sql(f"SELECT count(*) FROM versions WHERE object_key = '{key}'") == "1"
 
 
 def test_damaged_part_is_refused_and_can_be_sent_again(lab, upload):
@@ -105,9 +107,9 @@ def test_cancel_frees_the_space_and_closes_the_upload(lab, upload):
 def test_a_finished_file_cannot_be_cancelled(lab, upload):
     for number in (1, 2, 3):
         lab.put_part(upload, DATA, number)
-    lab.complete(upload)
+    file_id = lab.complete(upload).json()["id"]
     assert lab.http.delete(f"/api/uploads/{upload['id']}").status_code == 409
-    assert lab.http.get(f"/api/files/{upload['id']}/content").content == DATA
+    assert lab.http.get(f"/api/files/{file_id}/content").content == DATA
 
 
 def test_unknown_upload(lab):

@@ -41,3 +41,5 @@ class FileOut(BaseModel):
     sha256: str
     content_type: str
     created_at: datetime
+    version: int
+    changed_at: datetime

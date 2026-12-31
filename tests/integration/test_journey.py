@@ -18,9 +18,9 @@ def test_notes_travels_through_every_layer(lab):
     assert stored["sha256"] == hashlib.sha256(notes).hexdigest()
     assert "object_key" not in stored
 
-    row = lab.sql(f"SELECT original_name, object_key FROM files WHERE id = '{stored['id']}'")
-    assert row == f"notes.txt|files/{stored['id']}"
-    assert f"files/{stored['id']}" in lab.object_keys()
+    row = lab.sql(f"SELECT original_name, current_version FROM files WHERE id = '{stored['id']}'")
+    assert row == "notes.txt|1"
+    assert lab.key_of(stored["id"]) in lab.object_keys()
 
     assert stored in lab.http.get("/api/files").json()
     download = lab.http.get(f"/api/files/{stored['id']}/content")
@@ -41,11 +41,11 @@ def test_bytes_and_names_survive_unchanged(lab, name, content):
     assert lab.http.get(f"/api/files/{stored['id']}/content").content == content
 
 
-def test_same_upload_twice_creates_two_files(lab):
+def test_same_upload_twice_creates_two_versions(lab):
     """Documents a known gap: a retried upload is not recognised as a repeat."""
     first, second = (lab.upload("retry.txt", b"same").json() for _ in range(2))
     assert first["sha256"] == second["sha256"]
-    assert first["id"] != second["id"]
+    assert (first["id"], first["version"] + 1) == (second["id"], second["version"])
 
 
 def test_oversized_upload_is_refused_and_leaves_nothing_behind(lab):
@@ -108,10 +108,17 @@ def test_only_the_api_is_published_and_only_on_loopback(lab):
 
 
 @pytest.mark.parametrize(
-    "statement", ["DELETE FROM files", "UPDATE files SET size_bytes = 0", "DROP TABLE files"]
+    "statement",
+    [
+        "UPDATE versions SET size_bytes = 0",
+        "UPDATE files SET owner_id = '00000000-0000-4000-8000-000000000002'",
+        "DROP TABLE versions CASCADE",
+    ],
 )
-def test_api_database_role_cannot_change_or_remove_history(lab, statement):
-    before = lab.sql("SELECT count(*) FROM files")
+def test_api_database_role_cannot_rewrite_files_or_history(lab, statement):
+    lab.upload("fixed.txt", b"fixed")
+    look = "SELECT id, owner_id, number, size_bytes FROM files JOIN versions ON file_id = id"
+    before = lab.sql(look)
+    assert before
     lab.sql(statement, user="vaultora_app", check=False)
-    assert lab.sql("SELECT count(*) FROM files WHERE size_bytes >= 0") == before
-    assert lab.sql("SELECT has_table_privilege('vaultora_app', 'files', 'DELETE, UPDATE')") == "f"
+    assert lab.sql(look) == before

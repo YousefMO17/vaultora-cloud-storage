@@ -1,10 +1,10 @@
-name: vaultora-m03
+name: vaultora-m04
 
 # The API and the worker run the same code with the same settings.
 x-app: &app
   # Both services need the build line. Without it, Compose tries to download the image.
   build: ./services/api
-  image: vaultora-api:0.3.0
+  image: vaultora-api:0.4.0
   environment:
     DATABASE_URL: postgresql://vaultora_app:${POSTGRES_APP_PASSWORD:?run the init command first}@db:5432/vaultora
     S3_ENDPOINT: http://objects:9000
@@ -19,6 +19,9 @@ x-app: &app
     RECEIVE_TIMEOUT_SECONDS: ${RECEIVE_TIMEOUT_SECONDS:-60}
     UPLOAD_IDLE_SECONDS: ${UPLOAD_IDLE_SECONDS:-86400}
     WORKER_INTERVAL_SECONDS: ${WORKER_INTERVAL_SECONDS:-60}
+    # How long a replaced version and a deleted file can be brought back: 30 days.
+    VERSION_KEEP_SECONDS: ${VERSION_KEEP_SECONDS:-2592000}
+    TRASH_KEEP_SECONDS: ${TRASH_KEEP_SECONDS:-2592000}
   # A stopped container also loses its DNS name. Give up on the lookup quickly.
   dns_opt: ["timeout:1", "attempts:1"]
   read_only: true
@@ -44,7 +47,7 @@ services:
   api:
     <<: *app
     ports:
-      - "${VAULTORA_BIND:-127.0.0.1}:${VAULTORA_PORT:-8083}:8000"
+      - "${VAULTORA_BIND:-127.0.0.1}:${VAULTORA_PORT:-8084}:8000"
     networks: [edge, backend]
     depends_on:
       migrate:

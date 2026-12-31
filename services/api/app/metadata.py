@@ -1,45 +1,71 @@
-"""The files table: one row of metadata per stored file, always read through its owner."""
+"""Files and their versions: names and history here, bytes in the object store."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import psycopg
 from psycopg import Connection
 from psycopg.rows import class_row
 
 from .database import Database
-from .errors import FileNotFound, FolderNotFound, InvalidCursor
+from .errors import FileNotFound, FolderNotFound, InvalidCursor, NameTaken, VersionNotFound
 from .folders import equals
 from .paging import Page, decode_cursor, make_page
-
-COLUMNS = """
-    id, owner_id, folder_id, original_name, object_key, size_bytes, sha256,
-    content_type, created_at
-"""
 
 
 @dataclass(frozen=True)
 class FileRecord:
+    """A file as seen through one of its versions, normally the current one."""
+
     id: UUID
     owner_id: UUID
     folder_id: UUID | None
     original_name: str
+    created_at: datetime
+    version: int
     object_key: str
     size_bytes: int
     sha256: str
     content_type: str
-    created_at: datetime
+    changed_at: datetime
 
 
-def _files(conn: Connection):
+COLUMNS = """
+    f.id, f.owner_id, f.folder_id, f.original_name, f.created_at,
+    v.number AS version, v.object_key, v.size_bytes, v.sha256, v.content_type,
+    v.created_at AS changed_at
+"""
+CURRENT = "files f JOIN versions v ON v.file_id = f.id AND v.number = f.current_version"
+
+
+@contextmanager
+def explained() -> Iterator[None]:
+    """Turn the database's refusals into answers a user can act on."""
+    try:
+        yield
+    except psycopg.errors.UniqueViolation as exc:
+        raise NameTaken("A file with this name already exists here.") from exc
+    except psycopg.errors.ForeignKeyViolation as exc:
+        # For example: the folder was deleted while the bytes were on their way.
+        raise FolderNotFound("No folder has this id.") from exc
+
+
+def files_cursor(conn: Connection):
     return conn.cursor(row_factory=class_row(FileRecord))
 
 
-def insert_file(
+def read_file(conn: Connection, file_id: UUID) -> FileRecord:
+    """The current state of a row that the caller has just written."""
+    query = f"SELECT {COLUMNS} FROM {CURRENT} WHERE f.id = %s"  # noqa: S608
+    return files_cursor(conn).execute(query, (file_id,)).fetchone()
+
+
+def publish(
     conn: Connection,
     *,
-    file_id: UUID,
     owner_id: UUID,
     folder_id: UUID | None,
     original_name: str,
@@ -48,24 +74,48 @@ def insert_file(
     sha256: str,
     content_type: str,
 ) -> FileRecord:
-    """Insert one row in the caller's transaction."""
-    return (
-        _files(conn)
-        .execute(
-            f"""
-            INSERT INTO files
-                (id, owner_id, folder_id, original_name, object_key, size_bytes, sha256,
-                 content_type)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-            RETURNING {COLUMNS}
-            """,  # noqa: S608
-            (
-                file_id, owner_id, folder_id, original_name, object_key, size_bytes, sha256,
-                content_type,
-            ),
-        )
-        .fetchone()
-    )  # fmt: skip
+    """Make stored bytes visible: version 1 of a new file, or the next one of a known name.
+
+    One statement decides which. Two uploads of the same name at the same moment
+    queue up on the row, and both end up in the history.
+    """
+    file_id, number = conn.execute(
+        """
+        INSERT INTO files (id, owner_id, folder_id, original_name, current_version)
+        VALUES (%s, %s, %s, %s, 1)
+        ON CONFLICT (owner_id, folder_id, original_name) WHERE deleted_at IS NULL
+        DO UPDATE SET current_version = files.current_version + 1
+        RETURNING id, current_version
+        """,
+        (uuid4(), owner_id, folder_id, original_name),
+    ).fetchone()
+    add_version(conn, file_id, number, object_key, size_bytes, sha256, content_type)
+    return read_file(conn, file_id)
+
+
+def add_version(
+    conn: Connection,
+    file_id: UUID,
+    number: int,
+    object_key: str,
+    size_bytes: int,
+    sha256: str,
+    content_type: str,
+    restored_from: int | None = None,
+) -> None:
+    """Append to the history. The caller has just raised current_version to `number`."""
+    conn.execute(
+        "UPDATE versions SET replaced_at = now() WHERE file_id = %s AND number = %s",
+        (file_id, number - 1),
+    )
+    conn.execute(
+        """
+        INSERT INTO versions
+            (file_id, number, object_key, size_bytes, sha256, content_type, restored_from)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+        """,
+        (file_id, number, object_key, size_bytes, sha256, content_type, restored_from),
+    )
 
 
 def listing(folder_id: UUID | None, continued: bool) -> str:
@@ -74,13 +124,17 @@ def listing(folder_id: UUID | None, continued: bool) -> str:
     Every row here has the same folder_id, so sorting by it first changes nothing for the
     reader. PostgreSQL needs it: without it, `folder_id IS NULL` does not match the order of
     the index, and the top level would be read and sorted completely for every page.
+
+    The order is the age of the file, not of its last version. A new version must not move
+    a file to a page that the reader has already left behind.
     """
-    below = "AND (created_at, id) < (%(at)s, %(id)s)" if continued else ""
+    below = "AND (f.created_at, f.id) < (%(at)s, %(id)s)" if continued else ""
     return f"""
         SELECT {COLUMNS}
-        FROM files
-        WHERE owner_id = %(owner)s AND {equals("folder_id", folder_id)} {below}
-        ORDER BY folder_id, created_at DESC, id DESC
+        FROM {CURRENT}
+        WHERE f.deleted_at IS NULL
+          AND f.owner_id = %(owner)s AND {equals("f.folder_id", folder_id)} {below}
+        ORDER BY f.folder_id, f.created_at DESC, f.id DESC
         LIMIT %(limit)s
         """  # noqa: S608
 
@@ -89,25 +143,49 @@ class MetadataStore:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    def insert(self, **values) -> FileRecord:
-        """Insert one row in a transaction of its own."""
-        try:
-            with self._database.transaction() as conn:
-                return insert_file(conn, **values)
-        except psycopg.errors.ForeignKeyViolation as exc:
-            # The folder was deleted while the bytes were on their way.
-            raise FolderNotFound("No folder has this id.") from exc
+    def publish(self, **values) -> FileRecord:
+        """Publish in a transaction of its own."""
+        with explained(), self._database.transaction() as conn:
+            return publish(conn, **values)
 
-    def get(self, owner_id: UUID, file_id: UUID) -> FileRecord | None:
+    def get(self, owner_id: UUID, file_id: UUID, version: int | None = None) -> FileRecord:
+        """The current version, or an older one. Deleted files are not here, but in the trash."""
         with self._database.transaction() as conn:
-            return (
-                _files(conn)
+            record = (
+                files_cursor(conn)
                 .execute(
-                    f"SELECT {COLUMNS} FROM files WHERE id = %s AND owner_id = %s",  # noqa: S608
-                    (file_id, owner_id),
+                    f"""
+                    SELECT {COLUMNS} FROM files f JOIN versions v ON v.file_id = f.id
+                    WHERE f.id = %s AND f.owner_id = %s AND f.deleted_at IS NULL
+                      AND v.number = coalesce(%s::integer, f.current_version)
+                    """,  # noqa: S608
+                    (file_id, owner_id, version),
                 )
                 .fetchone()
             )
+        if record is None and version is not None:
+            raise VersionNotFound("This version does not exist. It may have expired.")
+        if record is None:
+            raise FileNotFound("No file has this id.")
+        return record
+
+    def get_by_key(self, object_key: str) -> FileRecord:
+        """The version that these bytes were published as. A restored copy has a higher number."""
+        with self._database.transaction() as conn:
+            record = (
+                files_cursor(conn)
+                .execute(
+                    f"""
+                    SELECT {COLUMNS} FROM files f JOIN versions v ON v.file_id = f.id
+                    WHERE v.object_key = %s ORDER BY v.number LIMIT 1
+                    """,  # noqa: S608
+                    (object_key,),
+                )
+                .fetchone()
+            )
+        if record is None:
+            raise FileNotFound("This file was deleted after its upload.")
+        return record
 
     def list_folder(
         self, owner_id: UUID, folder_id: UUID | None, cursor: str | None, limit: int
@@ -121,7 +199,7 @@ class MetadataStore:
             except ValueError as exc:
                 raise InvalidCursor("This cursor is not valid. Start from the first page.") from exc
         with self._database.transaction() as conn:
-            rows = _files(conn).execute(listing(folder_id, bool(cursor)), values).fetchall()
+            rows = files_cursor(conn).execute(listing(folder_id, bool(cursor)), values).fetchall()
         return make_page(rows, limit, lambda file: [file.created_at.isoformat(), str(file.id)])
 
     def change(self, owner_id: UUID, file_id: UUID, changes: dict) -> FileRecord:
@@ -129,25 +207,17 @@ class MetadataStore:
         columns = [name for name in ("original_name", "folder_id") if name in changes]
         # Only the two names above can reach the statement. Values never do.
         assignments = ", ".join(f"{name} = %({name})s" for name in columns)
-        try:
-            with self._database.transaction() as conn:
-                record = (
-                    _files(conn)
-                    .execute(
-                        f"""
-                        UPDATE files SET {assignments}
-                        WHERE id = %(id)s AND owner_id = %(owner)s
-                        RETURNING {COLUMNS}
-                        """,  # noqa: S608
-                        changes | {"id": file_id, "owner": owner_id},
-                    )
-                    .fetchone()
-                )
-        except psycopg.errors.ForeignKeyViolation as exc:
-            raise FolderNotFound("No folder has this id.") from exc
-        if record is None:
-            raise FileNotFound("No file has this id.")
-        return record
+        with explained(), self._database.transaction() as conn:
+            changed = conn.execute(
+                f"""
+                UPDATE files SET {assignments}
+                WHERE id = %(id)s AND owner_id = %(owner)s AND deleted_at IS NULL
+                """,  # noqa: S608
+                changes | {"id": file_id, "owner": owner_id},
+            ).rowcount
+            if not changed:
+                raise FileNotFound("No file has this id.")
+            return read_file(conn, file_id)
 
     def references(self) -> dict[str, int | None]:
         """Every object key the database expects, with its size, or None for an upload.
@@ -158,6 +228,11 @@ class MetadataStore:
         with self._database.transaction() as conn:
             rows = conn.execute(REFERENCES).fetchall()
         return dict(rows)
+
+    def hashes(self) -> dict[str, str]:
+        """The SHA-256 that the bytes under each key must have."""
+        with self._database.transaction() as conn:
+            return dict(conn.execute("SELECT object_key, sha256 FROM versions").fetchall())
 
     def is_referenced(self, object_key: str) -> bool:
         with self._database.transaction() as conn:
@@ -175,10 +250,12 @@ class MetadataStore:
             conn.execute("SELECT 1 FROM files LIMIT 1")
 
 
-# Object keys that must not be touched: the bytes of files, and the bytes of
-# uploads that are unfinished or that the worker has not cleared yet.
+# Object keys that must not be touched: the bytes of versions, the bytes of uploads
+# that are unfinished or not cleared yet, and bytes the worker is about to delete.
 REFERENCES = """
-    SELECT object_key AS key, size_bytes AS size FROM files
+    SELECT object_key AS key, size_bytes AS size FROM versions
     UNION ALL
     SELECT 'files/' || id, NULL FROM uploads WHERE NOT storage_cleared
+    UNION ALL
+    SELECT object_key, NULL FROM object_deletions
 """

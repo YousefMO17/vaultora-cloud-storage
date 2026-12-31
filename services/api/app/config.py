@@ -23,6 +23,8 @@ class Settings:
     receive_timeout_seconds: int
     upload_idle_seconds: int
     worker_interval_seconds: int
+    version_keep_seconds: int
+    trash_keep_seconds: int
 
 
 def positive(env: Mapping[str, str], name: str, default: str) -> int:
@@ -59,4 +61,6 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         receive_timeout_seconds=positive(env, "RECEIVE_TIMEOUT_SECONDS", "60"),
         upload_idle_seconds=positive(env, "UPLOAD_IDLE_SECONDS", "86400"),
         worker_interval_seconds=positive(env, "WORKER_INTERVAL_SECONDS", "60"),
+        version_keep_seconds=positive(env, "VERSION_KEEP_SECONDS", "2592000"),
+        trash_keep_seconds=positive(env, "TRASH_KEEP_SECONDS", "2592000"),
     )

@@ -126,7 +126,7 @@ def test_an_unknown_folder_stores_nothing(lab):
     stored = lab.upload("here.txt", b"x").json()
     moved = lab.http.patch(f"/api/files/{stored['id']}", json={"folder_id": nowhere})
     assert code(moved) == refused
-    assert lab.object_keys() - objects == {f"files/{stored['id']}"}
+    assert lab.object_keys() - objects == {lab.key_of(stored["id"])}
 
 
 @pytest.mark.parametrize("body", [{}, {"name": None}, {"size_bytes": 1}, {"owner_id": "x"}])

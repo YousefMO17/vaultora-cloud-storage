@@ -6,9 +6,12 @@ from .config import Settings
 from .database import Database
 from .files import FileService
 from .folders import FolderStore
+from .history import HistoryStore
 from .metadata import MetadataStore
 from .objects import ObjectStore
 from .owners import OwnerStore
+from .retention import Retention
+from .trash import TrashStore
 from .upload_store import UploadStore
 from .uploads import UploadService
 
@@ -21,7 +24,10 @@ class Services:
     metadata: MetadataStore
     objects: ObjectStore
     files: FileService
+    history: HistoryStore
+    trash: TrashStore
     uploads: UploadService
+    retention: Retention
 
 
 def build_services(settings: Settings) -> Services:
@@ -39,6 +45,8 @@ def build_services(settings: Settings) -> Services:
         metadata=metadata,
         objects=objects,
         files=FileService(metadata, folders, objects, settings.max_upload_bytes),
+        history=HistoryStore(database),
+        trash=TrashStore(database),
         uploads=UploadService(
             UploadStore(database),
             metadata,
@@ -47,5 +55,11 @@ def build_services(settings: Settings) -> Services:
             max_bytes=settings.max_large_upload_bytes,
             part_bytes=settings.part_bytes,
             idle_seconds=settings.upload_idle_seconds,
+        ),
+        retention=Retention(
+            database,
+            objects,
+            version_keep_seconds=settings.version_keep_seconds,
+            trash_keep_seconds=settings.trash_keep_seconds,
         ),
     )

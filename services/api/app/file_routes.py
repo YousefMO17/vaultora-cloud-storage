@@ -1,17 +1,23 @@
 """HTTP routes for stored files."""
 
+from datetime import datetime
 from typing import Annotated
 from urllib.parse import quote
 from uuid import UUID
 
 from fastapi import APIRouter, File, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ConfigDict, Field
 
 from .files import FileService
+from .history import HistoryStore
 from .owners import CurrentOwner
 from .schemas import Changes, FileOut, PageSize
 
 router = APIRouter(prefix="/api/files")
+
+# The largest number a PostgreSQL integer can hold.
+VersionNumber = Annotated[int, Field(ge=1, le=2_147_483_647)]
 
 
 class FileChange(Changes):
@@ -19,8 +25,25 @@ class FileChange(Changes):
     folder_id: UUID | None = None
 
 
+class VersionOut(BaseModel):
+    """replaced_at is null for the current version: nothing has replaced it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    number: int
+    size_bytes: int
+    sha256: str
+    created_at: datetime
+    replaced_at: datetime | None
+    restored_from: int | None
+
+
 def service(request: Request) -> FileService:
     return request.app.state.services.files
+
+
+def history(request: Request) -> HistoryStore:
+    return request.app.state.services.history
 
 
 @router.post("", status_code=201)
@@ -59,9 +82,39 @@ def change_file(
     return FileOut.model_validate(service(request).change(owner.id, file_id, change.sent()))
 
 
+@router.delete("/{file_id}", status_code=204)
+def delete_file(request: Request, owner: CurrentOwner, file_id: UUID) -> None:
+    """Into the trash. The bytes and all versions stay until retention ends."""
+    request.app.state.services.trash.put_file(owner.id, file_id)
+
+
+@router.get("/{file_id}/versions")
+def list_versions(
+    request: Request,
+    response: Response,
+    owner: CurrentOwner,
+    file_id: UUID,
+    cursor: str | None = None,
+    limit: PageSize = 100,
+) -> list[VersionOut]:
+    page = history(request).list(owner.id, file_id, cursor, limit)
+    if page.next_cursor:
+        response.headers["X-Next-Cursor"] = page.next_cursor
+    return [VersionOut.model_validate(version) for version in page.items]
+
+
+@router.post("/{file_id}/versions/{number}/restore")
+def restore_version(
+    request: Request, owner: CurrentOwner, file_id: UUID, number: VersionNumber
+) -> FileOut:
+    return FileOut.model_validate(history(request).restore(owner.id, file_id, number))
+
+
 @router.get("/{file_id}/content")
-def download_file(request: Request, owner: CurrentOwner, file_id: UUID) -> StreamingResponse:
-    record, chunks = service(request).download(owner.id, file_id)
+def download_file(
+    request: Request, owner: CurrentOwner, file_id: UUID, version: VersionNumber | None = None
+) -> StreamingResponse:
+    record, chunks = service(request).download(owner.id, file_id, version)
     return StreamingResponse(
         chunks,
         media_type="application/octet-stream",
