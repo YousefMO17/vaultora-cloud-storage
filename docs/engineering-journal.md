@@ -123,3 +123,17 @@ Problems that actually happened while building Vaultora, in order. 1 to 6 belong
 - **Cause:** the worker reports its health after each round. A round without a limit could pass the three minutes that the health check allows, at roughly 45,000 objects.
 - **Fix:** a round handles at most ten batches of 500 per step. The rest waits for the next round.
 - **Regression test:** `test_more_rows_than_one_batch_are_finished_in_one_round` covers the batches. The limit itself is not covered by a test.
+
+## 18. Deleting a folder threw away an edit from the other device
+
+- **Symptom:** a test failed. The laptop deleted a folder with a file in it. The desktop had edited that file and sent it first. After both had synced, the file was gone everywhere. The edit was in the trash, but nobody had asked for that.
+- **Cause:** the laptop tried to download the newer version. The folder did not exist any more, so that failed. The round went on, saw a file that was missing here, and sent a deletion. It deleted a version that it had never seen.
+- **Fix:** two parts. A download creates the missing folder. And a deletion or an upload is only sent for a file whose newest version this device holds. Everything else waits for the next round, whatever the reason for the failed download was.
+- **Regression tests:** `test_a_deletion_that_arrives_after_an_edit_brings_the_file_back` and `test_a_deletion_waits_until_the_newer_version_was_seen`. The second one was added after a deliberate mistake in that rule was not noticed by any test.
+
+## 19. A round with nothing to do took 1.3 seconds
+
+- **Symptom:** none in the tests, which use a handful of files. A measurement with 500 files showed 1,312 ms for a round that changes nothing.
+- **Cause:** for every file, the device read the whole table of agreements from SQLite. 500 files meant 500 × 500 rows. With 5,000 files it would have been about a hundred times more work, not ten.
+- **Fix:** the agreements are kept in memory and written to the file when they change. The same round then took 172 ms.
+- **Regression tests:** `test_a_quiet_round_does_not_ask_the_file_again_for_every_item` counts SQL statements instead of time. `test_memory_and_file_say_the_same` checks the risk that the fix brought in.

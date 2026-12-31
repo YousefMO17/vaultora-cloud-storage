@@ -1,12 +1,12 @@
 # Architecture and guarantees
 
-This page describes milestone 04 as implemented.
+This page describes milestone 05 as implemented.
 
 ## Parts
 
 | Service | Process | Image | Internal port | Host port | Stored state | Health signal |
 |---|---|---|---|---|---|---|
-| `api` | uvicorn running FastAPI | built from `services/api` | 8000 | `127.0.0.1:8084` | none | `/health/ready` |
+| `api` | uvicorn running FastAPI | built from `services/api` | 8000 | `127.0.0.1:8085` | none | `/health/ready` |
 | `worker` | `python -m app.worker` | the same image | none | none | none | a cleanup round succeeded in the last three minutes |
 | `migrate` | `python -m app.migrate`, then it exits | the same image | none | none | none | exit code 0 |
 | `db` | PostgreSQL 18.7 | `postgres:18.7-trixie` | 5432 | none | volume `db-data` | `pg_isready` over TCP |
@@ -26,11 +26,33 @@ PostgreSQL knows names, folders, owners, versions, sizes and hashes. The object 
 
 Every query asks for the owner as well as the id. The owner comes from a cookie that anyone can write, so this separates data and does not protect it. See [decision 9](decisions/0009-owner-label-before-sign-in.md).
 
+## Changes and devices
+
+![Change feed](images/change-feed.svg)
+
+Every change of a file or a folder gets the owner's next number, in the same transaction. `GET /api/changes?cursor=` returns what has a higher number than the client has seen. Numbers become visible in their order, so a client cannot skip one. See decisions [15](decisions/0015-one-number-for-every-change.md) and [16](decisions/0016-latest-state-not-a-log.md).
+
+![One round of a device](images/sync-round.svg)
+
+`device/` is a simulated device: a program outside of Docker that keeps one folder equal to the vault. It compares three descriptions of the same files. See [decision 18](decisions/0018-a-device-remembers-the-agreement.md).
+
+![Three descriptions](images/three-states.svg)
+
+| File | Knows about |
+|---|---|
+| `device/api.py` | HTTP. Separates "no answer" from "a clear no" |
+| `device/state.py` | `state.db`: the server's list, the agreements, the cursor, an unanswered upload |
+| `device/disk.py` | The folder: scanning, hashing, replacing without losing work |
+| `device/engine.py` | The five steps of a round |
+| `device/__main__.py` | The command line, waiting and trying again |
+
+The web page keeps no copy. It asks every three seconds whether anything has changed and then draws the list again.
+
 ## Versions
 
 ![Three versions, two objects](images/versions.svg)
 
-The name and the folder decide. The same name in the same folder is the next version, everywhere else it is another file. Uploads of one name at the same moment queue up on the file's row, so each gets its own number. See [decision 11](decisions/0011-versions-are-rows.md).
+The name and the folder decide. The same name in the same folder is the next version, everywhere else it is another file. Uploads of one name at the same moment queue up on the owner's lock, so each gets its own number. See [decision 11](decisions/0011-versions-are-rows.md).
 
 ## The trash and the end of a file
 
@@ -114,12 +136,20 @@ The API itself accepts up to 10 MiB in one request and up to 2 GiB in parts.
 | API killed during completion | The client may repeat the completion. If it never does, the worker finishes it after five minutes |
 | Reply of the completion lost | Repeating it returns the same file |
 | Object store down | `503`. Stored parts are kept |
+| Answer of a small upload lost | The device asks for the result by its number, or sends the same request again. One version |
+| Device stopped in the middle of a round | Every finished step is in `state.db`. The next round continues |
+| Device offline for a long time | It reads each changed item once, in its state of now |
+| Vault restored from a backup | Old cursors get `410`. Devices compare everything again |
 | Nobody returns | The upload expires after 24 hours and the worker removes its parts |
 
 ## Guaranteed
 
 - A listed file had its bytes accepted by the object store before it was listed. A large file was also read back and matched.
 - An object is never overwritten. A new upload, a restore or a rename cannot damage an older version.
+- A client that follows the cursor sees every change, in order. A change that is still being written cannot be skipped.
+- An upload with an `Idempotency-Key` becomes at most one version within 30 days.
+- Devices that keep syncing end with the same folders, the same files and the same bytes. This was tested with random work and random breaks.
+- A device replaces or removes a file only if it still has the content that the device has seen there.
 - Uploads of the same name at the same moment all stay in the history, each with its own number.
 - A restore never removes a version. It adds one.
 - Bytes are deleted only after the last row that needs them is gone, and a crash cannot forget them.
@@ -133,8 +163,12 @@ The API itself accepts up to 10 MiB in one request and up to 2 GiB in parts.
 
 ## Not guaranteed
 
-- **Overwriting gives no warning.** Two people who edit the same file replace each other's current version. Both texts stay in the history. Milestone 06 is about noticing it.
-- **A small upload that is sent again after a lost answer creates one more version.** Repeats are recognised inside one large upload only.
+- **Overwriting gives no warning.** Two people or devices that edit the same file replace each other's current version. Both texts stay in the history. Milestone 06 is about noticing it.
+- **The web page sends no `Idempotency-Key`.** A small upload that a person repeats there after a lost answer creates one more version.
+- **Devices are not told at once.** They ask. With `--watch 5` a change arrives up to five seconds later.
+- **A deletion can still pass an edit** that reached the server in the moment between the device's question and its deletion. The file is then in the trash with all versions.
+- **A device cannot hold two names that differ only in upper and lower case**, or names that Windows forbids. It reports them and leaves them on the server.
+- **Empty files that are renamed on a device** become new files, because their content identifies nothing.
 - **Every version costs its full size.** There is no comparison with the version before.
 - **Nothing limits the number of versions.** Somebody who saves every minute keeps 43,200 versions for 30 days.
 - **Backups are manual**, not encrypted, and as safe as the disk they are on.
