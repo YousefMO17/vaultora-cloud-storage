@@ -51,11 +51,11 @@ Problems that actually happened while building Vaultora, in order. 1 to 6 belong
 - **Fix:** both services now share the `build` line.
 - **Regression test:** `test_every_service_with_our_image_can_build_it`.
 
-## 8. Stopping the worker always took 10 seconds
+## 8. The worker never stopped by itself
 
-- **Symptom:** `docker compose stop` waited 10 seconds, and the worker ended with exit code 137.
+- **Symptom:** `docker compose stop` ended the worker with exit code 137, which means it was killed. Repeated without the fix, four stops took 3.7 to 3.8 seconds each. With `--timeout 10`, a stop took 10.8 seconds, so the wait is Docker's grace period and not cleanup work.
 - **Cause:** the first process in a container ignores SIGTERM unless it installs a handler. Docker waited, then killed it.
-- **Fix:** the worker handles SIGTERM and closes its database connections. Stopping it now takes about one second.
+- **Fix:** the worker handles SIGTERM and closes its database connections. Stopping it now takes 0.8 seconds, with exit code 0.
 - **Regression test:** `test_worker_stops_when_asked_instead_of_being_killed`.
 
 ## 9. A user's pause was logged as a server error
