@@ -1,0 +1,46 @@
+"""Errors the API can explain to a client without leaking internals."""
+
+
+class VaultoraError(Exception):
+    """Base error: an HTTP status, a stable code and a safe message."""
+
+    status = 500
+    code = "internal_error"
+
+    def __init__(self, message: str) -> None:
+        super().__init__(message)
+        self.message = message
+
+
+class InvalidUpload(VaultoraError):
+    status = 400
+    code = "invalid_upload"
+
+
+class LengthRequired(VaultoraError):
+    status = 411
+    code = "length_required"
+
+
+class UploadTooLarge(VaultoraError):
+    status = 413
+    code = "upload_too_large"
+
+
+class FileNotFound(VaultoraError):
+    status = 404
+    code = "file_not_found"
+
+
+class ObjectMissing(VaultoraError):
+    """Metadata exists but the bytes do not: our data is inconsistent."""
+
+    status = 500
+    code = "object_missing"
+
+
+class DependencyUnavailable(VaultoraError):
+    """PostgreSQL or the object store did not answer. Retrying may help."""
+
+    status = 503
+    code = "dependency_unavailable"
