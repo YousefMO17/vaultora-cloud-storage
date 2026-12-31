@@ -1,4 +1,5 @@
 import { request, sha256 } from "./api.js";
+import { refreshConflicts } from "./conflicts.js";
 import {
   createFolder, deleteFolder, drawPath, listPath, move, openFolder, openFolderId, rename,
 } from "./folders.js";
@@ -13,8 +14,18 @@ const VERIFY_LIMIT = 64 * 1024 * 1024; // The browser hashes a whole file in mem
 let active = null;
 // The last list the server sent. It keeps the Resume button alive during an outage.
 let knownUploads = [];
+// The files in the list on the screen, by name. An upload says which of them it replaces.
+let shownFiles = new Map();
+
+// "id:version" of the file the user can see, or "new". The server compares it with what it has.
+function baseOf(name, folderId) {
+  const shown = shownFiles.get(name);
+  // The list of the previous folder may still be on the screen while the next one loads.
+  return shown?.folder_id === folderId ? `${shown.id}:${shown.version}` : "new";
+}
 
 function fileRow(file) {
+  shownFiles.set(file.original_name, file);
   const row = document.createElement("tr");
   const hash = document.createElement("code");
   hash.textContent = `${file.sha256.slice(0, 12)}…`;
@@ -77,7 +88,10 @@ async function noticeChanges() {
   changesCursor = news && found.more ? "now" : found.cursor;
   if (!news) return;
   if (shownPages === 1) await refreshFiles();
-  else showMessage("This list has changed. Reload the page to see it.");
+  else {
+    await refreshConflicts(refreshFiles);
+    showMessage("This list has changed. Reload the page to see it.");
+  }
 }
 
 // One "Show more" button per list. It adds the next page below the rows already there.
@@ -102,10 +116,12 @@ async function refreshFiles() {
   const folderId = openFolderId();
   const [folders, files] = await Promise.all([
     readPage("folders", folderId), readPage("files", folderId), drawPath(folderId),
+    refreshConflicts(refreshFiles),
   ]);
   if (folderId !== openFolderId()) return; // The user moved on while this was loading.
   const known = Boolean(folders.items && files.items);
   $("folder-rows").replaceChildren(...(folders.items ?? []).map(folderRow));
+  shownFiles = new Map();
   $("file-rows").replaceChildren(...(files.items ?? []).map(fileRow));
   shownPages = 1;
   offerMore("folders", folderId, folders.next);
@@ -139,13 +155,26 @@ async function refreshHealth() {
   $("health").dataset.state = ready ? "good" : "bad";
 }
 
-async function uploadSmall(file, folderId) {
+async function uploadSmall(file, folderId, base) {
   const form = new FormData();
   form.append("file", file);
   const localHash = await sha256(file);
-  const stored = await (await request("POST", listPath("files", folderId), { body: form })).json();
+  const path = new URL(listPath("files", folderId), location.href);
+  path.searchParams.set("base", base);
+  path.searchParams.set("device", "browser");
+  const stored = await (await request("POST", path.pathname + path.search, { body: form })).json();
   if (stored.sha256 !== localHash) throw new Error("The server received different bytes.");
+  if (stored.conflict_of) return showKeptApart(file, stored);
+  shownFiles.set(stored.original_name, stored); // Before the list is drawn again.
   showMessage(`Uploaded ${stored.original_name}${asVersion(stored)}: ${stored.size_bytes} bytes, SHA-256 matches.`, "good");
+}
+
+// Somebody was faster, or the file is on a page of the list that was not opened.
+function showKeptApart(file, stored) {
+  showMessage(
+    `Vaultora has a ${file.name} that this page had not shown. Nothing was replaced: yours is kept as "${stored.original_name}". Please choose below.`,
+    "note",
+  );
 }
 
 // The same name in the same folder is not a second file. Say so, or it looks like a loss.
@@ -169,6 +198,8 @@ async function uploadLarge(file, upload) {
     });
     showMessage(`All parts arrived. Checking the stored bytes of ${file.name}…`, "");
     const stored = await finishUpload(upload, signal);
+    if (stored.conflict_of) return showKeptApart(file, stored);
+    shownFiles.set(stored.original_name, stored);
     showMessage(
       `Uploaded ${file.name}${asVersion(stored)}: ${upload.part_count} parts verified, ${alreadyStored} already stored, ` +
         `${sentBytes} bytes sent now.`,
@@ -205,9 +236,10 @@ function submitUpload(event) {
   event.preventDefault();
   const file = $("file-input").files[0];
   const folderId = openFolderId(); // Browsing on during the upload does not redirect it.
+  const base = baseOf(file.name, folderId);
   return runUpload(file, async () => {
-    if (file.size <= LARGE_FROM) return uploadSmall(file, folderId);
-    return uploadLarge(file, await startUpload(file, folderId));
+    if (file.size <= LARGE_FROM) return uploadSmall(file, folderId, base);
+    return uploadLarge(file, await startUpload(file, folderId, base));
   });
 }
 

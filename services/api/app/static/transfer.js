@@ -38,12 +38,14 @@ function partOf(file, upload, number) {
   return file.slice(start, start + upload.part_bytes); // slice() copies nothing yet
 }
 
-export function startUpload(file, folderId) {
+export function startUpload(file, folderId, base) {
   return sendJson("POST", "/api/uploads", {
     name: file.name,
     size_bytes: file.size,
     content_type: file.type,
     folder_id: folderId,
+    base,
+    device: "browser",
   });
 }
 

@@ -34,7 +34,7 @@ async function fill(name, path, draw, empty) {
 }
 
 // Runs one change from inside a dialog and shows the outcome on the page behind it.
-async function change(dialog, action, refresh) {
+export async function change(dialog, action, refresh) {
   try {
     showMessage(await action(), "good");
   } catch (error) {
@@ -69,7 +69,8 @@ export async function showVersions(file, refresh) {
 
 export async function trashFile(file, refresh) {
   try {
-    await request("DELETE", `/api/files/${file.id}`);
+    // Only the version on the screen. A newer one has work in it that nobody here has seen.
+    await request("DELETE", `/api/files/${file.id}?version=${file.version}`);
     showMessage(`Moved ${file.original_name} to the trash.`, "good");
   } catch (error) {
     showMessage(error.message, "bad");

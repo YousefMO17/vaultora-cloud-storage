@@ -61,9 +61,10 @@ button:disabled { opacity: 0.55; cursor: progress; }
 #progress-area { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-top: 14px; }
 #progress-area[hidden] { display: none; }
 progress { flex: 1 1 240px; height: 14px; accent-color: var(--teal); }
-#upload-rows { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
-#upload-rows li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-#upload-rows span { flex: 1 1 260px; overflow-wrap: anywhere; }
+#message[data-state="note"] { color: #8a5a10; font-weight: 600; }
+#upload-rows, #conflict-rows { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
+#upload-rows li, #conflict-rows li { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+#upload-rows span, #conflict-rows span { flex: 1 1 260px; overflow-wrap: anywhere; }
 .bar { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 #folder-path { display: flex; flex-wrap: wrap; align-items: center; margin: 0; padding: 0; list-style: none; }
 #folder-path li + li::before { content: "/"; margin: 0 4px; color: var(--muted); }
@@ -81,6 +82,13 @@ dialog h2, dialog p, #name-input, #move-rows { flex: 1 1 100%; margin: 0; overfl
 .lines li { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 4px; border-bottom: 1px solid var(--line); }
 .lines span { flex: 1 1 260px; overflow-wrap: anywhere; }
 #versions-note:empty, #trash-note:empty { display: none; }
+#conflicts { border-color: var(--amber); }
+.widest { width: min(960px, calc(100% - 32px)); }
+.sides { flex: 1 1 100%; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr)); gap: 16px; }
+.sides article { min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 6px; }
+.sides h3 { margin: 0 0 4px; font-size: 1rem; overflow-wrap: anywhere; }
+.sides pre { height: 200px; margin: 10px 0; padding: 10px; overflow: auto; background: #f4f7f6; border-radius: 6px; font-family: Consolas, monospace; }
+.sides mark { background: #fbe3bd; }
 #move-rows { display: grid; gap: 6px; max-height: 240px; overflow-y: auto; }
 #move-rows button { text-align: left; }
 

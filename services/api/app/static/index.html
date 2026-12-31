@@ -36,6 +36,11 @@
       <input id="resume-input" type="file" aria-label="File to resume" hidden>
     </section>
 
+    <section id="conflicts" aria-labelledby="conflicts-title" hidden>
+      <h2 id="conflicts-title">Two versions: please choose</h2>
+      <ul id="conflict-rows"></ul>
+    </section>
+
     <section aria-labelledby="files-title">
       <h2 id="files-title">Stored files</h2>
       <div class="bar">
@@ -105,6 +110,31 @@
       <ul id="trash-rows" class="lines"></ul>
       <button id="trash-more" type="button" hidden>Show more deleted files</button>
       <button value="close">Close</button>
+    </form>
+  </dialog>
+
+  <dialog id="conflict-dialog" class="widest" aria-labelledby="conflict-title">
+    <form method="dialog">
+      <h2 id="conflict-title"></h2>
+      <p id="conflict-text"></p>
+      <div class="sides">
+        <article aria-labelledby="original-name">
+          <h3 id="original-name"></h3>
+          <p id="original-facts"></p>
+          <pre id="original-text" tabindex="0"></pre>
+          <a id="original-download" class="button">Download</a>
+          <button id="keep-original" type="button" class="primary">Keep this one</button>
+        </article>
+        <article aria-labelledby="other-name">
+          <h3 id="other-name"></h3>
+          <p id="other-facts"></p>
+          <pre id="other-text" tabindex="0"></pre>
+          <a id="other-download" class="button">Download</a>
+          <button id="keep-other" type="button" class="primary">Keep this one</button>
+        </article>
+      </div>
+      <button id="keep-both" type="button">Keep both files</button>
+      <button value="close">Decide later</button>
     </form>
   </dialog>
 
