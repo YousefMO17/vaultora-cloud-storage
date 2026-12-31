@@ -46,13 +46,11 @@ def sync(folder: Path, state: State, options) -> int:
     while True:
         try:
             changes = device.sync()
-            if failures:
-                print("online     the server answers again")
-            failures = 0
-            if changes or not options.watch:
+            if changes or failures or not options.watch:
                 print(f"in sync    {changes} change(s)")
                 for path, problem in device.problems.items():
                     print(f"skipped    {path}: {problem}")
+            failures = 0
             if not options.watch:
                 return 1 if device.problems else 0
             time.sleep(options.watch)
