@@ -7,27 +7,12 @@ import subprocess
 import sys
 
 import pytest
-from devices import Computer, settle
+from devices import settle
 from lab import PART, ROOT, sha
 
 from device.api import Offline
 from device.engine import differences
 from device.state import InUse, State
-
-
-@pytest.fixture
-def pair(lab, tmp_path):
-    """Two devices that agree with an empty vault."""
-    for file in lab.http.get("/api/files", params={"limit": 200}).json():
-        lab.http.delete(f"/api/files/{file['id']}")
-    for folder in lab.http.get("/api/folders", params={"limit": 200}).json():
-        lab.http.delete(f"/api/folders/{folder['id']}", params={"with_contents": True})
-    computers = [Computer(tmp_path / name, lab.url) for name in ("laptop", "desktop")]
-    settle(*computers)
-    assert [computer.tree() for computer in computers] == [{}, {}]
-    yield computers
-    for computer in computers:
-        computer.state.close()
 
 
 def versions(lab, name):
@@ -299,23 +284,6 @@ def test_a_deletion_waits_until_the_newer_version_was_seen(pair, lab):
     assert laptop.tree() == desktop.tree() == {"a.txt": b"a day of work"}
 
 
-def test_both_changed_the_last_one_is_current_and_the_other_in_the_history(pair, lab):
-    """Milestone 05 stops here: nothing is lost, and nobody is asked. That is milestone 06."""
-    laptop, desktop = pair
-    laptop.write("both.txt", "base")
-    settle(laptop, desktop)
-    laptop.write("both.txt", "from the laptop")
-    desktop.write("both.txt", "from the desktop")
-    laptop.sync()
-    desktop.sync()
-    settle(laptop, desktop)
-    assert laptop.tree() == desktop.tree() == {"both.txt": b"from the desktop"}
-    assert "both       both.txt: version 2 stays in the history" in desktop.said
-    file = lab.http.get("/api/files").json()[0]
-    old = lab.http.get(f"/api/files/{file['id']}/content", params={"version": 2})
-    assert (file["version"], old.content) == (3, b"from the laptop")
-
-
 def test_a_file_that_changes_during_the_round_is_not_replaced(pair):
     laptop, desktop = pair
     laptop.write("live.txt", "one")
@@ -369,6 +337,7 @@ def test_only_one_program_at_a_time_may_sync_a_folder(pair):
 def test_random_work_with_random_breaks_always_converges(pair, lab, seed):
     """Neither the order of the work nor the moment of a break may matter in the end."""
     promised = set()  # Everything a user had on the disk when a sync said "done".
+    replaced = set()  # Everything a user has replaced or deleted after seeing it.
     chance = random.Random(seed)  # noqa: S311  Repeatable, not secret.
     names = [f"{folder}{name}.txt" for folder in ("", "X/", "X/Y/", "Z/") for name in "abc"]
     breakable = ["changes", "upload", "download", "place_file", "delete_file", "create_folder"]
@@ -377,11 +346,14 @@ def test_random_work_with_random_breaks_always_converges(pair, lab, seed):
         path = chance.choice(names)
         file = computer.root / path
         action = chance.random()
+        if file.exists() and action < 0.65:
+            replaced.add(sha(file.read_bytes()))
         if action < 0.5 or not file.exists():
             computer.write(path, f"{chance.random()}")
         elif action < 0.65:
             file.unlink()
         elif action < 0.75 and file.parent != computer.root:
+            replaced |= {sha(f.read_bytes()) for f in file.parent.rglob("*") if f.is_file()}
             shutil.rmtree(file.parent)
         else:
             target = computer.root / chance.choice(names)
@@ -398,6 +370,8 @@ def test_random_work_with_random_breaks_always_converges(pair, lab, seed):
                 except Offline:
                     computer.restart()
     settle(*pair)
+    # No silent overwrite: what nobody has replaced by hand is still a file, not only history.
+    assert promised - replaced <= {sha(content) for content in pair[0].tree().values() if content}
     assert promised <= set(lab.sql("SELECT sha256 FROM versions").split())
     assert pair[0].tree() == pair[1].tree()
     assert differences(pair[0].root, pair[1].root) == []
@@ -439,6 +413,25 @@ def test_the_command_line(lab, tmp_path):
     code, text = run("compare", str(first), str(second))
     assert (code, text.strip()) == (0, "Identical: same folders, same files, same bytes.")
     assert "pending    nothing" in run("status", str(first))[1]
+    # Both edit the same version, and the second one decides on the command line.
+    (first / "cli.txt").write_text("hello from the first")
+    (second / "cli.txt").write_text("hello from the second")
+    run("sync", str(first))
+    code, text = run("sync", str(second))
+    assert "conflict   cli.txt: yours is kept as cli (conflict from second).txt" in text
+    code, text = run("conflicts", str(second))
+    assert code == 0 and "original   cli.txt (version 2)" in text
+    assert "other      cli (conflict from second).txt (version 1)" in text
+    assert "sent by second, made from version 1" in text and "1 conflict(s)" in text
+    assert run("resolve", str(second), "--file", "cli.txt")[0] == 2  # Keep which one?
+    assert run("resolve", str(second), "--file", "no.txt", "--keep", "both")[0] == 1
+    code, text = run("resolve", str(second), "--file", "cli.txt", "--keep", "other")
+    assert code == 0 and "resolved   cli.txt: kept other" in text
+    assert (second / "cli.txt").read_text() == "hello from the second"
+    assert run("conflicts", str(second))[1].strip() == "0 conflict(s)"
+    run("sync", str(first))
+    assert run("compare", str(first), str(second))[0] == 0
+
     code, _ = run("sync", str(first), "--server", "http://127.0.0.1:1")
     assert code == 1  # Another server would look like a vault where all was deleted.
     code, text = run("sync", str(tmp_path / "third"), "--server", "http://127.0.0.1:1")

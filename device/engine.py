@@ -7,8 +7,9 @@ Three descriptions of the same files meet here:
     synced   what both had last time   (from state.db)
 
 Local and remote alone cannot tell "new there" from "deleted here". With the third one,
-whoever differs from it is the side that changed. Every step writes down its result at once,
-so a round may stop anywhere and the next one continues.
+whoever differs from it is the side that changed. If both did, this device sends its work with
+the version it was made from, and the server keeps both results as two files. Every step writes
+down its result at once, so a round may stop anywhere and the next one continues.
 """
 
 from collections import defaultdict
@@ -99,6 +100,14 @@ class Device:
         self._changes += 1
         self._say(f"{what:<10} {path}")
 
+    def _report(self, what: str, path: str, record: dict) -> None:
+        if record["conflict_of"]:
+            # The bytes are safe, but under another name. The next round follows that name here
+            # as well, and then this path is free for the version of the other device.
+            self._did("conflict", f"{path}: yours is kept as {record['original_name']}")
+        else:
+            self._did(what, f"{path} (version {record['version']})")
+
     def _try(self, path: str, step: Callable, *args) -> None:
         """One file that cannot be handled must not stop the others. Being offline does."""
         try:
@@ -127,7 +136,7 @@ class Device:
         except Refused:
             return  # Not done. The same id is used again if the file is still the same.
         self._agree(record, pending.path, None)
-        self._did("confirmed", f"{pending.path} (version {record['version']})")
+        self._report("confirmed", pending.path, record)
 
     def _pull(self) -> None:
         """Read the change feed to its end. Items and cursor are saved in one transaction."""
@@ -255,11 +264,16 @@ class Device:
             move(self._root, synced.path, target)
             local.files[target] = local.files.pop(synced.path)
             self._did("moved", f"{synced.path} -> {target}")
-        elif here and here.sha256 == synced.sha256:
-            # The user already has a file at the new place. It becomes the next version.
-            expect(self._root / synced.path, here)
-            (self._root / synced.path).unlink()
-            del local.files[synced.path]
+        else:
+            if here and here.sha256 == synced.sha256:
+                expect(self._root / synced.path, here)
+                (self._root / synced.path).unlink()
+                del local.files[synced.path]
+            if there and there.sha256 != synced.sha256:
+                # The user has a file of their own at the new place. It was not made from this
+                # one, so it must not replace it. _up sends it as new, and both are kept.
+                self._state.drop_synced(synced.id)
+                return
         self._state.save_synced(replace(synced, path=target))
 
     def _update(self, here: Placed, local: Local) -> None:
@@ -275,13 +289,12 @@ class Device:
         if untouched and (found is None or found.sha256 != item.sha256):
             self._download(item, path, found, local)
             return
-        # Either the same bytes are here already, or the user has changed this file too. Then
-        # both sides differ from what they agreed on: ours is sent and becomes the next version.
-        if found.sha256 != item.sha256:
-            self._say(f"{'both':<10} {path}: version {item.version} stays in the history")
-        self._state.save_synced(
-            Synced(item.id, "file", path, item.version, item.size, item.sha256, None)
-        )
+        if found.sha256 == item.sha256:  # The same bytes are here already.
+            self._state.save_synced(
+                Synced(item.id, "file", path, item.version, item.size, item.sha256, None)
+            )
+        # Otherwise both sides have changed it. The agreement stays as old as it is, because it
+        # says what our work was made from. _up sends it, and the server keeps both.
 
     def _download(self, item: Remote, path: str, found: LocalFile | None, local: Local) -> None:
         """Into a temporary file, check it, then replace in one step. Never half a file."""
@@ -307,14 +320,10 @@ class Device:
         for path in sorted(local.folders):
             self._try(path, self._folder_id, path)
 
-        # An item that _down could not bring up to date waits for the next round. Deleting or
-        # replacing a version that this device has never held would throw away unseen work.
         files = {
             synced.path: synced
             for synced in self._state.synced("file").values()
-            if synced.id in placed
-            and placed[synced.id].path == synced.path
-            and placed[synced.id].item.version == synced.version
+            if synced.id in placed and placed[synced.id].path == synced.path
         }
         claimed = {synced.path for synced in self._state.synced("file").values()}
         fresh = {path for path in local.files if path not in claimed}
@@ -323,7 +332,10 @@ class Device:
                 continue
             found = local.files.get(path)
             if found is None:
-                self._try(path, self._gone, synced, fresh, local)
+                # A file that _down could not bring up to date waits for the next round.
+                # Deleting a version that was never here would throw away unseen work.
+                if placed[synced.id].item.version == synced.version:
+                    self._try(path, self._gone, synced, fresh, local)
             elif found.sha256 != synced.sha256:
                 self._try(path, self._send, path, found)
         for path in sorted(fresh):
@@ -363,9 +375,12 @@ class Device:
                 )
                 self._did("renamed", f"{synced.path} -> {same[0]}")
                 return
-            self._api.delete_file(synced.id)
+            self._api.delete_file(synced.id, synced.version)
             self._did("deleted", synced.path)
         except Refused as no:
+            if no.code == "version_changed":
+                self._changes += 1  # Edited a moment ago. The next round brings it back here.
+                return
             if no.status != 404:
                 raise
         self._state.drop_synced(synced.id)  # Also after a 404: somebody else was faster.
@@ -385,24 +400,26 @@ class Device:
     def _send(self, path: str, found: LocalFile) -> None:
         folder, _, name = path.rpartition("/")
         folder_id = self._folder_id(folder)
+        known = self._state.synced_at(path)
+        base = f"{known.id}:{known.version}" if known else "new"
         waiting = self._state.pending
         if waiting and (waiting.path, waiting.sha256) != (path, found.sha256):
             if waiting.upload_id:
                 self._drop_upload(waiting.upload_id)
             waiting = None
         if found.size > self._api.small_bytes:
-            record = self._send_large(path, name, folder_id, found, waiting)
+            record = self._send_large(path, name, folder_id, found, base, waiting)
         else:
             data = (self._root / path).read_bytes()
             expect(self._root / path, found)
             operation_id = waiting.operation_id if waiting else str(uuid4())
             # Written down BEFORE sending. If no answer comes, this is all we know.
             self._state.pending = Pending(path, found.sha256, operation_id)
-            record = self._api.upload(name, folder_id, data, operation_id)
+            record = self._api.upload(name, folder_id, data, operation_id, base)
         self._agree(record, path, found.mtime_ns)
-        self._did("sent", f"{path} (version {record['version']})")
+        self._report("sent", path, record)
 
-    def _send_large(self, path, name, folder_id, found, waiting: Pending | None) -> dict:
+    def _send_large(self, path, name, folder_id, found, base, waiting: Pending | None) -> dict:
         upload = None
         if waiting:
             try:
@@ -410,7 +427,7 @@ class Device:
             except Refused:
                 pass
         if upload is None or upload["status"] not in ("open", "completing"):
-            upload = self._api.start_upload(name, folder_id, found.size)
+            upload = self._api.start_upload(name, folder_id, found.size, base)
             self._state.pending = Pending(path, found.sha256, upload_id=upload["id"])
         for number in self._api.send_parts(upload, self._root / path):
             self._say(f"{'part':<10} {path} {number}/{upload['part_count']}")

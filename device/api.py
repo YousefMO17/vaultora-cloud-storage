@@ -29,11 +29,12 @@ class Refused(Exception):
 
 
 class Api:
-    def __init__(self, server: str, owner: str, timeout: float = 30) -> None:
+    def __init__(self, server: str, owner: str, name: str = "", timeout: float = 30) -> None:
         self.small_bytes = SMALL_BYTES
         # The vault is on this computer. A proxy from the environment has no business here.
         self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         self._server = server.rstrip("/")
+        self._name = name[:100]
         self._cookie = f"vaultora_owner={owner}"
         self._timeout = timeout
 
@@ -103,10 +104,16 @@ class Api:
     def place_file(self, file_id: str, name: str, folder_id: str | None) -> dict:
         return self._send("PATCH", f"/api/files/{file_id}", {"name": name, "folder_id": folder_id})
 
-    def delete_file(self, file_id: str) -> None:
-        self._json("DELETE", f"/api/files/{file_id}")
+    def delete_file(self, file_id: str, version: int) -> None:
+        """Only if this is still the current version."""
+        self._json("DELETE", f"/api/files/{file_id}?version={version}")
 
-    def upload(self, name: str, folder_id: str | None, data: bytes, operation_id: str) -> dict:
+    def upload(
+        self, name: str, folder_id: str | None, data: bytes, operation_id: str, base: str
+    ) -> dict:
+        """`base` is what this content was edited from: "new", or a file id and its version."""
+        query = {"base": base, "device": self._name}
+        query |= {"folder_id": folder_id} if folder_id else {}
         boundary = uuid4().hex
         head = (
             f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
@@ -114,7 +121,7 @@ class Api:
         )
         return self._json(
             "POST",
-            "/api/files" + (f"?folder_id={folder_id}" if folder_id else ""),
+            f"/api/files?{urlencode(query)}",
             head.encode() + data + f"\r\n--{boundary}--\r\n".encode(),
             {
                 "Content-Type": f"multipart/form-data; boundary={boundary}",
@@ -124,9 +131,9 @@ class Api:
 
     # Large files. The id of the upload does what the operation id does for small ones.
 
-    def start_upload(self, name: str, folder_id: str | None, size: int) -> dict:
+    def start_upload(self, name: str, folder_id: str | None, size: int, base: str) -> dict:
         wanted = {"name": name, "size_bytes": size, "folder_id": folder_id}
-        return self._send("POST", "/api/uploads", wanted)
+        return self._send("POST", "/api/uploads", wanted | {"base": base, "device": self._name})
 
     def get_upload(self, upload_id: str) -> dict:
         return self._json("GET", f"/api/uploads/{upload_id}")
@@ -153,6 +160,14 @@ class Api:
 
     def complete(self, upload_id: str) -> dict:
         return self._json("POST", f"/api/uploads/{upload_id}/complete")
+
+    # Conflicts
+
+    def conflicts(self) -> list[dict]:
+        return self._json("GET", "/api/conflicts")
+
+    def resolve(self, conflict_id: str, decision: dict) -> dict:
+        return self._send("POST", f"/api/conflicts/{conflict_id}/resolve", decision)
 
 
 def _error_of(answer) -> dict:

@@ -13,7 +13,7 @@ class Computer:
 
     def __init__(self, root: Path, url: str, owner: str = "local") -> None:
         self.root = root
-        self.api = Api(url, owner, timeout=10)
+        self.api = Api(url, owner, name=root.name, timeout=10)
         self.said: list[str] = []
         self.open()
 
