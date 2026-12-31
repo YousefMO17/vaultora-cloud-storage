@@ -1,5 +1,6 @@
 """A disposable copy of the real stack, isolated from the learner's own lab."""
 
+import hashlib
 import json
 import os
 import secrets
@@ -11,6 +12,11 @@ from pathlib import Path
 import httpx
 
 ROOT = Path(__file__).resolve().parent.parent
+PART = 5 * 1024 * 1024  # The smallest part the S3 protocol allows.
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 def free_port() -> int:
@@ -35,6 +41,10 @@ class Lab:
             "S3_ACCESS_KEY": secrets.token_hex(16),
             "S3_SECRET_KEY": secrets.token_hex(16),
             "MAX_UPLOAD_BYTES": "1048576",
+            "PART_BYTES": str(PART),
+            "RECEIVE_TIMEOUT_SECONDS": "3",
+            # The worker sleeps through the tests. They start its rounds themselves.
+            "WORKER_INTERVAL_SECONDS": "3600",
         }
 
     def compose(self, *args: str, check: bool = True) -> str:
@@ -56,8 +66,11 @@ class Lab:
     def wait_until_ready(self, seconds: float = 30) -> None:
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
-            if self.http.get("/health/ready").status_code == 200:
-                return
+            try:
+                if self.http.get("/health/ready").status_code == 200:
+                    return
+            except httpx.TransportError:
+                pass  # The container is up, but its process does not listen yet.
             time.sleep(0.5)
         raise AssertionError("the API did not become ready again")
 
@@ -71,24 +84,66 @@ class Lab:
             check=check,
         ).strip()  # fmt: skip
 
-    def object_keys(self) -> set[str]:
-        """List the bucket from inside the API container, using its own settings."""
-        return set(json.loads(self._run_in_api("list")))
+    def docker(self, *args: str) -> str:
+        return subprocess.run(
+            ["docker", *args], capture_output=True, text=True, check=True
+        ).stdout.strip()
 
-    def delete_object(self, key: str) -> None:
-        self._run_in_api("delete", key)
-
-    def _run_in_api(self, action: str, key: str = "") -> str:
+    def _in_api(self, expression: str, *args: str):
+        """Evaluate one expression inside the API container, with its own settings."""
         code = (
             "import json, sys; from app.config import load_settings;"
-            "from app.objects import ObjectStore; s = load_settings();"
-            "store = ObjectStore(s.s3_endpoint, s.s3_access_key, s.s3_secret_key, s.s3_bucket);"
-            "action, key = sys.argv[1:3];"
-            "page = store._client.list_objects_v2(Bucket=s.s3_bucket) if action == 'list' "
-            "else store.delete(key);"
-            "print(json.dumps([o['Key'] for o in page.get('Contents', [])] if page else []))"
+            "from app.services import build_services;"
+            "s = load_settings(); store = build_services(s).objects;"
+            "client, bucket, args = store._client, s.s3_bucket, sys.argv[1:];"
+            f"print(json.dumps({expression}, default=str))"
         )
-        return self.compose("exec", "-T", "api", "python", "-c", code, action, key)
+        return json.loads(self.compose("exec", "-T", "api", "python", "-c", code, *args))
+
+    def object_keys(self) -> set[str]:
+        listing = "client.list_objects_v2(Bucket=bucket).get('Contents', [])"
+        return set(self._in_api(f"[item['Key'] for item in {listing}]"))
+
+    def delete_object(self, key: str) -> None:
+        self._in_api("store.delete(args[0])", key)
+
+    def unfinished_storage(self) -> dict[str, str]:
+        """Object key and storage id of every multipart upload the store still holds."""
+        return self._in_api("{key: storage_id for key, storage_id, _ in store.unfinished()}")
+
+    def discard_storage(self, upload_id: str) -> None:
+        key = f"files/{upload_id}"
+        self._in_api("store.discard_parts(*args)", key, self.unfinished_storage()[key])
+
+    def create_unknown_storage(self, key: str) -> None:
+        self._in_api("store.start_parts(args[0])", key)
+
+    def run_worker(self, idle_seconds: int = 86400, check: bool = True) -> str:
+        """One housekeeping round, right now."""
+        return self.compose(
+            "exec", "-T", "-e", f"UPLOAD_IDLE_SECONDS={idle_seconds}",
+            "worker", "python", "-m", "app.worker", "--once",
+            check=check,
+        )  # fmt: skip
+
+    def start_upload(self, name: str, content: bytes) -> dict:
+        answer = self.http.post("/api/uploads", json={"name": name, "size_bytes": len(content)})
+        assert answer.status_code == 201, answer.text
+        return answer.json()
+
+    def put_part(
+        self, upload: dict, content: bytes, number: int, claimed: str | None = None
+    ) -> httpx.Response:
+        start = (number - 1) * upload["part_bytes"]
+        piece = content[start : start + upload["part_bytes"]]
+        return self.http.put(
+            f"/api/uploads/{upload['id']}/parts/{number}",
+            content=piece,
+            headers={"X-Part-SHA256": claimed or sha(piece)},
+        )
+
+    def complete(self, upload: dict) -> httpx.Response:
+        return self.http.post(f"/api/uploads/{upload['id']}/complete")
 
     def events(self, request_id: str) -> list[dict]:
         """Every API log line that carries this request id."""

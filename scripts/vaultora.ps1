@@ -6,11 +6,11 @@
 #>
 param(
     [Parameter(Mandatory, Position = 0)]
-    [ValidateSet('init', 'start', 'status', 'logs', 'test', 'stop', 'restart', 'down', 'reset')]
+    [ValidateSet('init', 'start', 'status', 'logs', 'test', 'stop', 'restart', 'down', 'cleanup', 'reset')]
     [string]$Command,
 
     [Parameter(Position = 1)]
-    [ValidateSet('api', 'db', 'objects')]
+    [ValidateSet('api', 'worker', 'db', 'objects')]
     [string]$Service
 )
 
@@ -47,8 +47,9 @@ switch ($Command) {
     'stop' { Invoke-Native docker compose stop @target }
     'restart' { Invoke-Native docker compose restart @target }
     'down' { Invoke-Native docker compose down }
+    'cleanup' { Invoke-Native docker compose exec -T worker python -m app.worker --once }
     'reset' {
-        Write-Warning 'This permanently deletes every file and row stored in THIS lab (volumes vaultora_db-data and vaultora_object-data).'
+        Write-Warning 'This permanently deletes every file and row stored in THIS lab (volumes vaultora-m02_db-data and vaultora-m02_object-data).'
         if ((Read-Host "Type DELETE VAULTORA DATA to continue") -cne 'DELETE VAULTORA DATA') {
             Write-Host 'Nothing was deleted.'
             return
