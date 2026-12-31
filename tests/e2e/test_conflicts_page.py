@@ -53,6 +53,10 @@ def test_both_sides_are_shown_and_the_differences_marked(page, conflict):  # noq
     expect(page.locator("#original-text mark")).to_have_text("from the desktop\n")
     expect(page.locator("#other-text mark")).to_have_text("from the laptop\n")
     expect(page.locator("#original-text")).to_contain_text("title")
+    # Both buttons look the same. A screen reader must be able to tell them apart.
+    for name in ("look.txt", "look (conflict from laptop).txt"):
+        button = page.get_by_role("button", name=f"Keep this one {name}", exact=True)
+        expect(button).to_be_visible()
     page.get_by_role("button", name="Decide later").click()
     expect(page.get_by_role("button", name="Compare the versions of look.txt")).to_be_visible()
 
