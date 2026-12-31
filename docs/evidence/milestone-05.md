@@ -55,9 +55,9 @@ One run on 200,000 synthetic files in 100 folders. Medians are of 30 requests th
 
 | | Observed |
 |---|---|
-| Migrations 8 and 9, including the start of the container | 2.7 seconds |
+| Migrations 8 and 9, including the start of the container | 2.8 seconds |
 | Size of `changes` with its indexes | 30 MB for 200,100 rows |
-| Query for the last 50 changes | 8 blocks, 0.09 ms |
+| Query for the last 50 changes | 8 blocks, 0.07 ms |
 | "Is there anything new?", nothing new | 6.2 ms |
 | A page of 200 changes | 10.3 ms |
 | The whole feed, as a new device reads it | 200,130 items, 1,001 requests, 13.2 seconds |
