@@ -7,6 +7,7 @@ import secrets
 import socket
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import httpx
@@ -84,6 +85,13 @@ class Lab:
             check=check,
         ).strip()  # fmt: skip
 
+    def as_owner(self, name: str) -> httpx.Client:
+        """A second client. The owner is only a label in a cookie."""
+        return httpx.Client(base_url=self.url, timeout=30, cookies={"vaultora_owner": name})
+
+    def migrate(self, *args: str, check: bool = True) -> str:
+        return self.compose("run", "--rm", "-T", "migrate", *args, check=check)
+
     def docker(self, *args: str) -> str:
         return subprocess.run(
             ["docker", *args], capture_output=True, text=True, check=True
@@ -118,6 +126,49 @@ class Lab:
     def create_unknown_storage(self, key: str) -> None:
         self._in_api("store.start_parts(args[0])", key)
 
+    def put_object(self, key: str, content: str) -> None:
+        put = "client.put_object(Bucket=bucket, Key=args[0], Body=args[1].encode()) and None"
+        self._in_api(put, key, content)
+
+    def consistency(self, *args: str) -> tuple[int, str]:
+        """Exit code and text of the consistency check. The default treats nothing as recent."""
+        code = "; echo exit=$?"
+        text = self.compose(
+            "exec", "-T", "worker", "sh", "-c",
+            f"python -m app.check {' '.join(args or ['--older-than', '0'])}{code}",
+        )  # fmt: skip
+        report, _, status = text.rpartition("exit=")
+        return int(status), report
+
+    def crash_database_during_upload(self, name: str) -> httpx.Response:
+        """Bytes stored, row not yet written, then the database dies. The API answers 503."""
+        before = self.object_keys()
+        hold = "BEGIN; LOCK TABLE files IN ACCESS EXCLUSIVE MODE; SELECT pg_sleep(60)"
+        with ThreadPoolExecutor(2) as pool:
+            try:
+                pool.submit(self.sql, hold, check=False)
+                locked = "SELECT count(*) FROM pg_locks WHERE mode = 'AccessExclusiveLock'"
+                self.wait_for(lambda: self.sql(locked) != "0")
+                answer = pool.submit(self.upload, name, b"orphan")
+                self.wait_for(lambda: self.object_keys() != before)
+                self.compose("kill", "db")
+                return answer.result()
+            finally:
+                self.compose("start", "db")
+                self.wait_until_ready()
+
+    @staticmethod
+    def wait_for(condition, seconds: float = 20) -> None:
+        deadline = time.monotonic() + seconds
+        while not condition():
+            assert time.monotonic() < deadline, "the expected state never came"
+            time.sleep(0.2)
+
+    def new_folder(self, name: str, parent_id: str | None = None) -> dict:
+        answer = self.http.post("/api/folders", json={"name": name, "parent_id": parent_id})
+        assert answer.status_code == 201, answer.text
+        return answer.json()
+
     def run_worker(self, idle_seconds: int = 86400, check: bool = True) -> str:
         """One housekeeping round, right now."""
         return self.compose(
@@ -126,8 +177,9 @@ class Lab:
             check=check,
         )  # fmt: skip
 
-    def start_upload(self, name: str, content: bytes) -> dict:
-        answer = self.http.post("/api/uploads", json={"name": name, "size_bytes": len(content)})
+    def start_upload(self, name: str, content: bytes, folder_id: str | None = None) -> dict:
+        wanted = {"name": name, "size_bytes": len(content), "folder_id": folder_id}
+        answer = self.http.post("/api/uploads", json=wanted)
         assert answer.status_code == 201, answer.text
         return answer.json()
 
@@ -151,5 +203,9 @@ class Lab:
         parsed = [json.loads(line) for line in lines if line.startswith("{")]
         return [line for line in parsed if line["request_id"] == request_id]
 
-    def upload(self, name: str, content: bytes) -> httpx.Response:
-        return self.http.post("/api/files", files={"file": (name, content, "text/plain")})
+    def upload(self, name: str, content: bytes, folder_id: str | None = None) -> httpx.Response:
+        return self.http.post(
+            "/api/files",
+            params={"folder_id": folder_id} if folder_id else None,
+            files={"file": (name, content, "text/plain")},
+        )

@@ -1,4 +1,4 @@
--- One row per large upload. The id becomes the file id when the upload completes.
+-- Milestone 02: one row per large upload. The id becomes the file id when the upload completes.
 CREATE TABLE uploads (
     id                uuid        PRIMARY KEY,
     original_name     text        NOT NULL CHECK (char_length(original_name) BETWEEN 1 AND 255),
@@ -26,3 +26,5 @@ CREATE TABLE upload_parts (
     sha256     text    NOT NULL CHECK (sha256 ~ '^[0-9a-f]{64}$'),
     PRIMARY KEY (upload_id, number)
 );
+
+GRANT SELECT, INSERT, UPDATE ON uploads, upload_parts TO vaultora_app;

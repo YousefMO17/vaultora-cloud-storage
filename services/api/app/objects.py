@@ -144,6 +144,27 @@ class ObjectStore:
         except (BotoCoreError, ClientError) as exc:
             raise DependencyUnavailable("The object store is unavailable.") from exc
 
+    def stored(self) -> Iterator[tuple[str, int, datetime]]:
+        """Key, size and last change of every complete object, page by page."""
+        try:
+            pages = self._client.get_paginator("list_objects_v2").paginate(Bucket=self._bucket)
+            for page in pages:
+                for item in page.get("Contents", []):
+                    yield item["Key"], item["Size"], item["LastModified"]
+        except (BotoCoreError, ClientError) as exc:
+            raise DependencyUnavailable("The object store is unavailable.") from exc
+
+    def size_of(self, key: str) -> int | None:
+        """The size of one object, or None when it does not exist."""
+        try:
+            return self._client.head_object(Bucket=self._bucket, Key=key)["ContentLength"]
+        except ClientError as exc:
+            if _is_missing(exc):
+                return None
+            raise DependencyUnavailable("The object store is unavailable.") from exc
+        except BotoCoreError as exc:
+            raise DependencyUnavailable("The object store is unavailable.") from exc
+
     def ping(self) -> None:
         try:
             self._client.head_bucket(Bucket=self._bucket)

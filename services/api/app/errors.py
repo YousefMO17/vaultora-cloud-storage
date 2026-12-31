@@ -46,6 +46,49 @@ class ObjectMissing(VaultoraError):
     code = "object_missing"
 
 
+class UnknownOwner(VaultoraError):
+    status = 400
+    code = "unknown_owner"
+
+
+class InvalidName(VaultoraError):
+    status = 400
+    code = "invalid_name"
+
+
+class InvalidCursor(VaultoraError):
+    status = 400
+    code = "invalid_cursor"
+
+
+class FolderNotFound(VaultoraError):
+    """Also the answer for a folder of someone else: its existence is not our news to tell."""
+
+    status = 404
+    code = "folder_not_found"
+
+
+class NameTaken(VaultoraError):
+    status = 409
+    code = "name_taken"
+
+
+class FolderNotEmpty(VaultoraError):
+    status = 409
+    code = "folder_not_empty"
+
+
+class FolderLoop(VaultoraError):
+    status = 409
+    code = "folder_loop"
+
+
+class SchemaMismatch(VaultoraError):
+    """The tables are older or newer than the code. Only seen at startup."""
+
+    code = "schema_mismatch"
+
+
 class UploadNotFound(VaultoraError):
     status = 404
     code = "upload_not_found"

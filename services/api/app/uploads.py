@@ -13,10 +13,12 @@ from .errors import (
     ObjectMissing,
     PartDamaged,
     UploadClosed,
+    UploadNotFound,
     UploadTooLarge,
     VerificationFailed,
 )
 from .files import clean_name
+from .folders import FolderStore
 from .metadata import FileRecord, MetadataStore
 from .objects import ObjectStore
 from .upload_store import Part, UploadRecord, UploadStore
@@ -55,6 +57,7 @@ class UploadService:
         self,
         uploads: UploadStore,
         metadata: MetadataStore,
+        folders: FolderStore,
         objects: ObjectStore,
         *,
         max_bytes: int,
@@ -63,23 +66,35 @@ class UploadService:
     ) -> None:
         self._uploads = uploads
         self._metadata = metadata
+        self._folders = folders
         self._objects = objects
         self._max_bytes = max_bytes
         self._part_bytes = part_bytes
         self._idle_seconds = idle_seconds
 
-    def start(self, raw_name: str, content_type: str, size_bytes: int) -> UploadRecord:
+    def start(
+        self,
+        owner_id: UUID,
+        folder_id: UUID | None,
+        raw_name: str,
+        content_type: str,
+        size_bytes: int,
+    ) -> UploadRecord:
         name = clean_name(raw_name)
         if size_bytes <= 0:
             raise InvalidUpload("A large upload needs at least one byte.")
         if size_bytes > self._max_bytes:
             raise UploadTooLarge(f"The file is larger than {self._max_bytes} bytes.")
+        if folder_id is not None:
+            self._folders.path(owner_id, folder_id)
         upload_id = uuid4()
         # If the insert below fails, this storage id has no row. The worker
         # finds such leftovers by listing the object store.
         storage_id = self._objects.start_parts(f"files/{upload_id}")
         self._uploads.create(
             upload_id=upload_id,
+            owner_id=owner_id,
+            folder_id=folder_id,
             original_name=name,
             content_type=content_type or "application/octet-stream",
             size_bytes=size_bytes,
@@ -89,15 +104,19 @@ class UploadService:
         log.info("upload_started", extra={"file_id": str(upload_id), "size_bytes": size_bytes})
         return self._uploads.get(upload_id)
 
-    def get(self, upload_id: UUID) -> UploadRecord:
-        return self._uploads.get(upload_id)
-
-    def list_unfinished(self) -> list[UploadRecord]:
-        return self._uploads.list_unfinished()
-
-    def expect_part(self, upload_id: UUID, number: int) -> UploadRecord:
-        """Check everything that can be checked before reading megabytes."""
+    def get(self, owner_id: UUID, upload_id: UUID) -> UploadRecord:
+        """Every request goes through here. Someone else's upload looks like no upload."""
         upload = self._uploads.get(upload_id)
+        if upload.owner_id != owner_id:
+            raise UploadNotFound("No upload has this id.")
+        return upload
+
+    def list_unfinished(self, owner_id: UUID) -> list[UploadRecord]:
+        return self._uploads.list_unfinished(owner_id)
+
+    def expect_part(self, owner_id: UUID, upload_id: UUID, number: int) -> UploadRecord:
+        """Check everything that can be checked before reading megabytes."""
+        upload = self.get(owner_id, upload_id)
         if upload.status != "open":
             raise UploadClosed(f"This upload is {upload.status}.")
         if not 1 <= number <= upload.part_count:
@@ -120,7 +139,11 @@ class UploadService:
         )
         return part
 
-    def complete(self, upload_id: UUID) -> FileRecord:
+    def complete(self, owner_id: UUID, upload_id: UUID) -> FileRecord:
+        self.get(owner_id, upload_id)
+        return self._complete(upload_id)
+
+    def _complete(self, upload_id: UUID) -> FileRecord:
         """Join, read back, verify, publish. Repeating it returns the same file."""
         upload = self._uploads.begin_completion(upload_id)
         if upload.status != "completed":
@@ -128,7 +151,7 @@ class UploadService:
             whole = self._verify(upload)
             self._uploads.finish(upload, whole)
             log.info("upload_completed", extra={"file_id": str(upload_id)})
-        return self._metadata.get(upload_id)
+        return self._metadata.get(upload.owner_id, upload_id)
 
     def _verify(self, upload: UploadRecord) -> str:
         try:
@@ -141,9 +164,9 @@ class UploadService:
             raise VerificationFailed("The stored bytes do not match the parts. Upload again.")
         return found.whole
 
-    def cancel(self, upload_id: UUID) -> None:
+    def cancel(self, owner_id: UUID, upload_id: UUID) -> None:
         """Close first, then free the space. The worker finishes an interrupted cleanup."""
-        upload = self._uploads.get(upload_id)
+        upload = self.get(owner_id, upload_id)
         if not self._uploads.close(upload_id, "cancelled", allowed=("open",)):
             if self._uploads.get(upload_id).status == "cancelled":
                 return
@@ -174,7 +197,7 @@ class UploadService:
         recovered = 0
         for upload_id in self._uploads.stuck_completing(STUCK_SECONDS):
             try:
-                self.complete(upload_id)
+                self._complete(upload_id)
                 recovered += 1
             except VerificationFailed:
                 pass  # Already closed as failed and logged. The next round clears it.

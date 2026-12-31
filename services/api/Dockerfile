@@ -8,6 +8,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 
 COPY app ./app
+COPY migrations ./migrations
 
 RUN useradd --system --uid 10001 --no-create-home vaultora
 USER vaultora

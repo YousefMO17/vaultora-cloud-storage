@@ -81,5 +81,5 @@ def test_every_service_with_our_image_can_build_it():
     )
     services = json.loads(result.stdout)["services"]
     ours = [s for s in services.values() if s["image"].startswith("vaultora-api")]
-    assert len(ours) == 2
+    assert len(ours) == 3
     assert all("build" in service for service in ours)

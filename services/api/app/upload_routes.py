@@ -12,6 +12,7 @@ from starlette.requests import ClientDisconnect
 
 from .errors import ClientGone, InvalidUpload, LengthRequired, ReceiveTimeout
 from .limits import upload_slot
+from .owners import CurrentOwner
 from .schemas import FileOut
 from .uploads import UploadService
 
@@ -25,6 +26,7 @@ class UploadIn(BaseModel):
     name: str
     size_bytes: int
     content_type: str = ""
+    folder_id: UUID | None = None
 
 
 class PartOut(BaseModel):
@@ -41,6 +43,7 @@ class UploadOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    folder_id: UUID | None
     original_name: str
     size_bytes: int
     part_bytes: int
@@ -53,7 +56,7 @@ class UploadOut(BaseModel):
 
 
 def service(request: Request) -> UploadService:
-    return request.app.state.uploads
+    return request.app.state.services.uploads
 
 
 async def receive(request: Request, expected: int, silence_seconds: float) -> bytearray:
@@ -84,24 +87,28 @@ async def receive(request: Request, expected: int, silence_seconds: float) -> by
 
 
 @router.post("", status_code=201)
-def start_upload(request: Request, wanted: UploadIn) -> UploadOut:
-    record = service(request).start(wanted.name, wanted.content_type, wanted.size_bytes)
+def start_upload(request: Request, owner: CurrentOwner, wanted: UploadIn) -> UploadOut:
+    record = service(request).start(
+        owner.id, wanted.folder_id, wanted.name, wanted.content_type, wanted.size_bytes
+    )
     return UploadOut.model_validate(record)
 
 
 @router.get("")
-def list_uploads(request: Request) -> list[UploadOut]:
-    return [UploadOut.model_validate(record) for record in service(request).list_unfinished()]
+def list_uploads(request: Request, owner: CurrentOwner) -> list[UploadOut]:
+    records = service(request).list_unfinished(owner.id)
+    return [UploadOut.model_validate(record) for record in records]
 
 
 @router.get("/{upload_id}")
-def get_upload(request: Request, upload_id: UUID) -> UploadOut:
-    return UploadOut.model_validate(service(request).get(upload_id))
+def get_upload(request: Request, owner: CurrentOwner, upload_id: UUID) -> UploadOut:
+    return UploadOut.model_validate(service(request).get(owner.id, upload_id))
 
 
 @router.put("/{upload_id}/parts/{number}")
 async def put_part(
     request: Request,
+    owner: CurrentOwner,
     upload_id: UUID,
     number: int,
     x_part_sha256: Annotated[str, Header(pattern="^[0-9a-f]{64}$")],
@@ -109,17 +116,17 @@ async def put_part(
     """The only async route: it waits for the network itself, piece by piece."""
     uploads, settings = service(request), request.app.state.settings
     with upload_slot(request.app.state):
-        upload = await run_in_threadpool(uploads.expect_part, upload_id, number)
+        upload = await run_in_threadpool(uploads.expect_part, owner.id, upload_id, number)
         body = await receive(request, upload.part_size(number), settings.receive_timeout_seconds)
         part = await run_in_threadpool(uploads.store_part, upload, number, body, x_part_sha256)
     return PartOut.model_validate(part)
 
 
 @router.post("/{upload_id}/complete", status_code=201)
-def complete_upload(request: Request, upload_id: UUID) -> FileOut:
-    return FileOut.model_validate(service(request).complete(upload_id))
+def complete_upload(request: Request, owner: CurrentOwner, upload_id: UUID) -> FileOut:
+    return FileOut.model_validate(service(request).complete(owner.id, upload_id))
 
 
 @router.delete("/{upload_id}", status_code=204)
-def cancel_upload(request: Request, upload_id: UUID) -> None:
-    service(request).cancel(upload_id)
+def cancel_upload(request: Request, owner: CurrentOwner, upload_id: UUID) -> None:
+    service(request).cancel(owner.id, upload_id)

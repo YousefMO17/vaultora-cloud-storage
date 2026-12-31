@@ -5,19 +5,19 @@ import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Annotated
-from urllib.parse import quote
-from uuid import UUID, uuid4
+from uuid import uuid4
 
-from fastapi import FastAPI, File, Request, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import load_settings
 from .errors import DependencyUnavailable, VaultoraError
+from .file_routes import router as file_router
+from .folder_routes import router as folder_router
 from .limits import check_declared_length, upload_slot
+from .migrate import require_current_schema
 from .observability import configure_logging, request_id_var
-from .schemas import FileOut
 from .services import build_services
 from .upload_routes import router as upload_router
 
@@ -33,22 +33,21 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings = load_settings()
     services = build_services(settings)
     services.database.open()
+    require_current_schema(services.database)
     services.objects.ensure_bucket()
 
     app.state.settings = settings
     app.state.active_uploads = 0
-    app.state.metadata = services.metadata
-    app.state.objects = services.objects
-    app.state.files = services.files
-    app.state.uploads = services.uploads
+    app.state.services = services
     log.info("startup_complete")
     yield
     services.database.close()
     log.info("shutdown_complete")
 
 
-app = FastAPI(title="Vaultora", version="0.2.0", lifespan=lifespan)
-app.include_router(upload_router)
+app = FastAPI(title="Vaultora", version="0.3.0", lifespan=lifespan)
+for router in (file_router, folder_router, upload_router):
+    app.include_router(router)
 
 
 def error_response(exc: VaultoraError) -> JSONResponse:
@@ -99,31 +98,6 @@ async def handle_vaultora_error(request: Request, exc: VaultoraError) -> JSONRes
     return error_response(exc)
 
 
-@app.post("/api/files", status_code=201)
-def upload_file(request: Request, file: Annotated[UploadFile, File()]) -> FileOut:
-    record = request.app.state.files.upload(file.filename, file.content_type, file.file)
-    return FileOut.model_validate(record)
-
-
-@app.get("/api/files")
-def list_files(request: Request) -> list[FileOut]:
-    return [FileOut.model_validate(record) for record in request.app.state.files.list()]
-
-
-@app.get("/api/files/{file_id}/content")
-def download_file(request: Request, file_id: UUID) -> StreamingResponse:
-    record, chunks = request.app.state.files.download(file_id)
-    return StreamingResponse(
-        chunks,
-        media_type="application/octet-stream",
-        headers={
-            "Content-Length": str(record.size_bytes),
-            "Content-Disposition": f"attachment; filename*=UTF-8''{quote(record.original_name)}",
-            "X-File-SHA256": record.sha256,
-        },
-    )
-
-
 @app.get("/health/live")
 def live() -> dict[str, str]:
     """The process can answer. Says nothing about its dependencies."""
@@ -135,8 +109,8 @@ def ready(request: Request) -> JSONResponse:
     """Can this process do useful work right now? Checks both stores."""
     checks: dict[str, str] = {}
     for name, store in (
-        ("database", request.app.state.metadata),
-        ("object_store", request.app.state.objects),
+        ("database", request.app.state.services.metadata),
+        ("object_store", request.app.state.services.objects),
     ):
         try:
             store.ping()

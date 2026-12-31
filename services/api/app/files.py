@@ -7,8 +7,10 @@ from typing import BinaryIO
 from uuid import UUID, uuid4
 
 from .errors import DependencyUnavailable, FileNotFound, InvalidUpload, UploadTooLarge
+from .folders import FolderStore, check_name
 from .metadata import FileRecord, MetadataStore
 from .objects import CHUNK_BYTES, ObjectStore
+from .paging import Page
 
 log = logging.getLogger("vaultora")
 
@@ -39,14 +41,30 @@ def measure(body: BinaryIO, max_bytes: int) -> tuple[int, str]:
 
 
 class FileService:
-    def __init__(self, metadata: MetadataStore, objects: ObjectStore, max_bytes: int) -> None:
+    def __init__(
+        self,
+        metadata: MetadataStore,
+        folders: FolderStore,
+        objects: ObjectStore,
+        max_bytes: int,
+    ) -> None:
         self._metadata = metadata
+        self._folders = folders
         self._objects = objects
         self._max_bytes = max_bytes
 
-    def upload(self, raw_name: str | None, content_type: str | None, body: BinaryIO) -> FileRecord:
+    def upload(
+        self,
+        owner_id: UUID,
+        folder_id: UUID | None,
+        raw_name: str | None,
+        content_type: str | None,
+        body: BinaryIO,
+    ) -> FileRecord:
         """Store bytes first, metadata second, so a listed file has its bytes."""
         name = clean_name(raw_name)
+        if folder_id is not None:
+            self._folders.path(owner_id, folder_id)  # Refuse before storing any byte.
         size, sha256 = measure(body, self._max_bytes)
         file_id = uuid4()
         object_key = f"files/{file_id}"
@@ -56,6 +74,8 @@ class FileService:
         try:
             record = self._metadata.insert(
                 file_id=file_id,
+                owner_id=owner_id,
+                folder_id=folder_id,
                 original_name=name,
                 object_key=object_key,
                 size_bytes=size,
@@ -63,12 +83,12 @@ class FileService:
                 content_type=content_type or "application/octet-stream",
             )
         except Exception:
-            self._compensate(file_id, object_key)
+            self._compensate(owner_id, file_id, object_key)
             raise
         log.info("metadata_committed", extra={"file_id": str(file_id)})
         return record
 
-    def _compensate(self, file_id: UUID, object_key: str) -> None:
+    def _compensate(self, owner_id: UUID, file_id: UUID, object_key: str) -> None:
         """Delete the new object only when its row is known not to exist.
 
         A lost connection during COMMIT leaves the outcome unknown. Deleting
@@ -76,7 +96,7 @@ class FileService:
         keeps the object as a possible orphan.
         """
         try:
-            if self._metadata.get(file_id) is None:
+            if self._metadata.get(owner_id, file_id) is None:
                 self._objects.delete(object_key)
                 log.warning("upload_compensated", extra={"file_id": str(file_id)})
             else:
@@ -84,11 +104,26 @@ class FileService:
         except DependencyUnavailable:
             log.error("orphan_possible", extra={"file_id": str(file_id)})
 
-    def list(self) -> list[FileRecord]:
-        return self._metadata.list_recent()
+    def list(
+        self, owner_id: UUID, folder_id: UUID | None, cursor: str | None, limit: int
+    ) -> Page[FileRecord]:
+        if folder_id is not None:
+            self._folders.path(owner_id, folder_id)  # An unknown folder is not an empty one.
+        return self._metadata.list_folder(owner_id, folder_id, cursor, limit)
 
-    def download(self, file_id: UUID) -> tuple[FileRecord, Iterator[bytes]]:
-        record = self._metadata.get(file_id)
+    def change(self, owner_id: UUID, file_id: UUID, changes: dict) -> FileRecord:
+        """Rename, move, or both. `changes` holds only what the client sent."""
+        columns = {}
+        if "name" in changes:
+            columns["original_name"] = check_name(changes["name"])
+        if "folder_id" in changes:
+            columns["folder_id"] = changes["folder_id"]
+        record = self._metadata.change(owner_id, file_id, columns)
+        log.info("file_changed", extra={"file_id": str(file_id)})
+        return record
+
+    def download(self, owner_id: UUID, file_id: UUID) -> tuple[FileRecord, Iterator[bytes]]:
+        record = self._metadata.get(owner_id, file_id)
         if record is None:
             raise FileNotFound("No file has this id.")
         return record, self._objects.open(record.object_key)

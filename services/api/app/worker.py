@@ -8,6 +8,7 @@ from pathlib import Path
 
 from .config import load_settings
 from .errors import VaultoraError
+from .migrate import require_current_schema
 from .observability import configure_logging
 from .services import build_services
 
@@ -25,6 +26,7 @@ def main(once: bool) -> int:
     settings = load_settings()
     services = build_services(settings)
     services.database.open()
+    require_current_schema(services.database)
     try:
         while True:
             try:

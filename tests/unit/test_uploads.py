@@ -7,10 +7,18 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from app.errors import DependencyUnavailable, ReceiveTimeout, UploadClosed, VerificationFailed
+from app.errors import (
+    DependencyUnavailable,
+    ReceiveTimeout,
+    UploadClosed,
+    UploadNotFound,
+    VerificationFailed,
+)
 from app.upload_routes import receive
 from app.upload_store import Part, UploadRecord
 from app.uploads import UploadService, digest_in_parts
+
+OWNER = uuid4()
 
 
 def sha(data):
@@ -20,8 +28,9 @@ def sha(data):
 def record(size, part_bytes=8, parts=()):
     now = datetime.now(UTC)
     return UploadRecord(
-        uuid4(), "big.bin", "x/y", size, part_bytes, "storage-1", "open", 0, False, now, now, parts
-    )
+        uuid4(), OWNER, None, "big.bin", "x/y", size, part_bytes, "storage-1", "open", 0, False,
+        now, now, parts,
+    )  # fmt: skip
 
 
 @pytest.mark.parametrize(
@@ -98,7 +107,7 @@ class FakeObjects:
 
 
 class FakeMetadata:
-    def get(self, upload_id):
+    def get(self, owner_id, upload_id):
         return "the file"
 
 
@@ -107,14 +116,14 @@ def service(content, stored=b"12345678X"):
     upload = record(9, parts=(Part(1, 8, sha(content[:8])), Part(2, 1, sha(content[8:]))))
     store, objects = FakeStore(upload, calls), FakeObjects(stored, calls)
     built = UploadService(
-        store, FakeMetadata(), objects, max_bytes=100, part_bytes=8, idle_seconds=60
+        store, FakeMetadata(), None, objects, max_bytes=100, part_bytes=8, idle_seconds=60
     )
     return built, store, objects, calls
 
 
 def test_a_file_is_published_only_after_its_bytes_were_read_back():
     uploads, store, _, calls = service(b"12345678X")
-    assert uploads.complete(store.upload.id) == "the file"
+    assert uploads.complete(OWNER, store.upload.id) == "the file"
     assert calls == ["begin", "join", "read back", "finish"]
     assert store.finished == sha(b"12345678X")
 
@@ -122,20 +131,20 @@ def test_a_file_is_published_only_after_its_bytes_were_read_back():
 def test_different_stored_bytes_are_never_published():
     uploads, store, _, calls = service(b"12345678X", stored=b"12345678Y")
     with pytest.raises(VerificationFailed):
-        uploads.complete(store.upload.id)
+        uploads.complete(OWNER, store.upload.id)
     assert calls == ["begin", "join", "read back", "failed"]
 
 
 def test_cancel_closes_before_it_deletes():
     uploads, store, _, calls = service(b"12345678X")
-    uploads.cancel(store.upload.id)
+    uploads.cancel(OWNER, store.upload.id)
     assert calls == ["cancelled", "discard", "delete", "cleared"]
 
 
 def test_cancel_during_an_outage_leaves_the_cleanup_to_the_worker():
     uploads, store, objects, calls = service(b"12345678X")
     objects.down = True
-    uploads.cancel(store.upload.id)
+    uploads.cancel(OWNER, store.upload.id)
     assert calls == ["cancelled", "discard"]
     assert store.upload.storage_cleared is False
 
@@ -144,8 +153,19 @@ def test_a_completing_upload_cannot_be_cancelled():
     uploads, store, _, calls = service(b"12345678X")
     store.upload = replace(store.upload, status="completing")
     with pytest.raises(UploadClosed):
-        uploads.cancel(store.upload.id)
+        uploads.cancel(OWNER, store.upload.id)
     assert "discard" not in calls
+
+
+def test_someone_elses_upload_cannot_be_touched():
+    uploads, store, _, calls = service(b"12345678X")
+    stranger, upload_id = uuid4(), store.upload.id
+    for step in (uploads.get, uploads.cancel, uploads.complete):
+        with pytest.raises(UploadNotFound):
+            step(stranger, upload_id)
+    with pytest.raises(UploadNotFound):
+        uploads.expect_part(stranger, upload_id, 1)
+    assert calls == []
 
 
 class SlowRequest:

@@ -1,5 +1,6 @@
 """The uploads and upload_parts tables: what has arrived so far."""
 
+from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import datetime
 from uuid import UUID
@@ -9,11 +10,12 @@ from psycopg.rows import class_row
 
 from .database import Database
 from .errors import UploadClosed, UploadIncomplete, UploadNotFound
+from .folders import explained, lock_tree
 from .metadata import insert_file
 
 SELECT_UPLOAD = """
-    SELECT id, original_name, content_type, size_bytes, part_bytes, storage_upload_id,
-           status, bytes_received, storage_cleared, created_at, updated_at
+    SELECT id, owner_id, folder_id, original_name, content_type, size_bytes, part_bytes,
+           storage_upload_id, status, bytes_received, storage_cleared, created_at, updated_at
     FROM uploads
 """
 
@@ -28,6 +30,8 @@ class Part:
 @dataclass(frozen=True)
 class UploadRecord:
     id: UUID
+    owner_id: UUID
+    folder_id: UUID | None
     original_name: str
     content_type: str
     size_bytes: int
@@ -80,21 +84,27 @@ class UploadStore:
         self,
         *,
         upload_id: UUID,
+        owner_id: UUID,
+        folder_id: UUID | None,
         original_name: str,
         content_type: str,
         size_bytes: int,
         part_bytes: int,
         storage_upload_id: str,
     ) -> None:
-        with self._database.transaction() as conn:
+        with explained(), self._database.transaction() as conn:
             conn.execute(
                 """
                 INSERT INTO uploads
-                    (id, original_name, content_type, size_bytes, part_bytes, storage_upload_id)
-                VALUES (%s, %s, %s, %s, %s, %s)
+                    (id, owner_id, folder_id, original_name, content_type, size_bytes,
+                     part_bytes, storage_upload_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                 """,
-                (upload_id, original_name, content_type, size_bytes, part_bytes, storage_upload_id),
-            )
+                (
+                    upload_id, owner_id, folder_id, original_name, content_type, size_bytes,
+                    part_bytes, storage_upload_id,
+                ),
+            )  # fmt: skip
 
     def get(self, upload_id: UUID) -> UploadRecord:
         with self._database.transaction() as conn:
@@ -103,22 +113,32 @@ class UploadStore:
                 raise UploadNotFound("No upload has this id.")
             return replace(row, parts=_parts(conn, upload_id))
 
-    def list_unfinished(self, limit: int = 50) -> list[UploadRecord]:
+    def list_unfinished(self, owner_id: UUID, limit: int = 50) -> list[UploadRecord]:
+        """Two queries, however many uploads there are."""
         with self._database.transaction() as conn:
             rows = (
                 _uploads(conn)
                 .execute(
                     SELECT_UPLOAD
                     + """
-                    WHERE status IN ('open', 'completing')
+                    WHERE owner_id = %s AND status IN ('open', 'completing')
                     ORDER BY updated_at DESC
                     LIMIT %s
                     """,
-                    (limit,),
+                    (owner_id, limit),
                 )
                 .fetchall()
             )
-            return [replace(row, parts=_parts(conn, row.id)) for row in rows]
+            parts = defaultdict(list)
+            for upload_id, *part in conn.execute(
+                """
+                SELECT upload_id, number, size_bytes, sha256 FROM upload_parts
+                WHERE upload_id = ANY(%s) ORDER BY number
+                """,
+                ([row.id for row in rows],),
+            ):
+                parts[upload_id].append(Part(*part))
+            return [replace(row, parts=tuple(parts[row.id])) for row in rows]
 
     def record_part(self, upload_id: UUID, part: Part) -> None:
         """Remember a stored part, unless the upload was closed in the meantime."""
@@ -169,19 +189,25 @@ class UploadStore:
     def finish(self, upload: UploadRecord, sha256: str) -> None:
         """Publish the file and close the upload in ONE transaction."""
         with self._database.transaction() as conn:
+            # The folder may have been deleted while the bytes were checked. Keep it
+            # still, then use the folder the row names now, not the one we read before.
+            lock_tree(conn, upload.owner_id)
             changed = conn.execute(
                 """
                 UPDATE uploads
                 SET status = 'completed', storage_cleared = true, updated_at = now()
                 WHERE id = %s AND status = 'completing'
+                RETURNING folder_id
                 """,
                 (upload.id,),
-            ).rowcount
-            # Zero rows: another request finished the same upload a moment ago.
+            ).fetchone()
+            # No row: another request finished the same upload a moment ago.
             if changed:
                 insert_file(
                     conn,
                     file_id=upload.id,
+                    owner_id=upload.owner_id,
+                    folder_id=changed[0],
                     original_name=upload.original_name,
                     object_key=upload.object_key,
                     size_bytes=upload.size_bytes,

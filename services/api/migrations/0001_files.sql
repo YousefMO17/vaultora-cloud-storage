@@ -1,4 +1,4 @@
--- Runs once, only when PostgreSQL starts with an empty data volume.
+-- Milestone 01: one row per stored file.
 CREATE TABLE files (
     id            uuid        PRIMARY KEY,
     original_name text        NOT NULL CHECK (char_length(original_name) BETWEEN 1 AND 255),
@@ -8,3 +8,5 @@ CREATE TABLE files (
     content_type  text        NOT NULL,
     created_at    timestamptz NOT NULL DEFAULT now()
 );
+
+GRANT SELECT, INSERT ON files TO vaultora_app;

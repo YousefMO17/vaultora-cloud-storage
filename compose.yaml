@@ -1,10 +1,10 @@
-name: vaultora-m02
+name: vaultora-m03
 
 # The API and the worker run the same code with the same settings.
 x-app: &app
   # Both services need the build line. Without it, Compose tries to download the image.
   build: ./services/api
-  image: vaultora-api:0.2.0
+  image: vaultora-api:0.3.0
   environment:
     DATABASE_URL: postgresql://vaultora_app:${POSTGRES_APP_PASSWORD:?run the init command first}@db:5432/vaultora
     S3_ENDPOINT: http://objects:9000
@@ -24,16 +24,31 @@ x-app: &app
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+  # Time to finish the current work after a stop. Then Docker kills the process.
+  stop_grace_period: 10s
 
 services:
-  api:
+  # Runs once per start, changes the schema if needed, and exits. The only container
+  # of ours that knows the admin password, and it knows nothing about the object store.
+  migrate:
     <<: *app
-    ports:
-      - "${VAULTORA_BIND:-127.0.0.1}:${VAULTORA_PORT:-8082}:8000"
-    networks: [edge, backend]
+    command: ["python", "-m", "app.migrate"]
+    environment:
+      MIGRATE_DATABASE_URL: postgresql://vaultora_admin:${POSTGRES_ADMIN_PASSWORD:?run the init command first}@db:5432/vaultora
+    networks: [backend]
     depends_on:
       db:
         condition: service_healthy
+    mem_limit: 128m
+
+  api:
+    <<: *app
+    ports:
+      - "${VAULTORA_BIND:-127.0.0.1}:${VAULTORA_PORT:-8083}:8000"
+    networks: [edge, backend]
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
       objects:
         condition: service_healthy
     healthcheck:
@@ -85,6 +100,8 @@ services:
       retries: 5
       start_period: 60s
       start_interval: 1s
+    # PostgreSQL writes everything to disk before it stops. Do not cut that short.
+    stop_grace_period: 60s
     mem_limit: 512m
 
   objects:
@@ -107,6 +124,7 @@ services:
       start_interval: 1s
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
+    stop_grace_period: 30s
     mem_limit: 512m
 
 networks:

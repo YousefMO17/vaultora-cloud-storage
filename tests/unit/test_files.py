@@ -3,6 +3,7 @@
 import hashlib
 import io
 from datetime import UTC, datetime
+from uuid import uuid4
 
 import pytest
 from app.errors import DependencyUnavailable, InvalidUpload, UploadTooLarge
@@ -10,6 +11,7 @@ from app.files import FileService, clean_name, measure
 from app.metadata import FileRecord
 
 NOTES = b"Hello Youssef"
+OWNER = uuid4()
 
 
 class FakeObjects:
@@ -47,23 +49,24 @@ class FakeMetadata:
             raise self.insert_error
         return self.rows[file_id]
 
-    def get(self, file_id):
+    def get(self, owner_id, file_id):
         self.calls.append("get")
         if self.fail_get:
             raise DependencyUnavailable("down")
-        return self.rows.get(file_id)
+        row = self.rows.get(file_id)
+        return row if row and row.owner_id == owner_id else None
 
 
 @pytest.fixture
 def parts():
     calls = []
     metadata, objects = FakeMetadata(calls), FakeObjects(calls)
-    return FileService(metadata, objects, max_bytes=100), metadata, objects, calls
+    return FileService(metadata, None, objects, max_bytes=100), metadata, objects, calls
 
 
 def test_upload_writes_bytes_before_metadata(parts):
     service, metadata, objects, calls = parts
-    record = service.upload("notes.txt", "text/plain", io.BytesIO(NOTES))
+    record = service.upload(OWNER, None, "notes.txt", "text/plain", io.BytesIO(NOTES))
     assert calls == ["put", "insert"]
     assert objects.data[record.object_key] == NOTES
     assert record.size_bytes == 13
@@ -74,7 +77,7 @@ def test_failed_object_write_never_reaches_the_database(parts):
     service, metadata, objects, calls = parts
     objects.fail_put = True
     with pytest.raises(DependencyUnavailable):
-        service.upload("notes.txt", None, io.BytesIO(NOTES))
+        service.upload(OWNER, None, "notes.txt", None, io.BytesIO(NOTES))
     assert calls == ["put"]
     assert metadata.rows == {}
 
@@ -83,7 +86,7 @@ def test_rejected_row_deletes_the_new_object(parts):
     service, metadata, objects, calls = parts
     metadata.insert_error = ValueError("constraint")
     with pytest.raises(ValueError):
-        service.upload("notes.txt", None, io.BytesIO(NOTES))
+        service.upload(OWNER, None, "notes.txt", None, io.BytesIO(NOTES))
     assert calls == ["put", "insert", "get", "delete"]
     assert objects.data == {}
 
@@ -93,7 +96,7 @@ def test_lost_commit_reply_keeps_the_bytes_of_a_committed_row(parts):
     metadata.insert_error = DependencyUnavailable("connection lost during COMMIT")
     metadata.commits_anyway = True
     with pytest.raises(DependencyUnavailable):
-        service.upload("notes.txt", None, io.BytesIO(NOTES))
+        service.upload(OWNER, None, "notes.txt", None, io.BytesIO(NOTES))
     assert "delete" not in calls
     assert len(metadata.rows) == len(objects.data) == 1
 
@@ -103,7 +106,7 @@ def test_unknown_commit_outcome_keeps_a_possible_orphan(parts):
     metadata.insert_error = DependencyUnavailable("down")
     metadata.fail_get = True
     with pytest.raises(DependencyUnavailable):
-        service.upload("notes.txt", None, io.BytesIO(NOTES))
+        service.upload(OWNER, None, "notes.txt", None, io.BytesIO(NOTES))
     assert "delete" not in calls
     assert len(objects.data) == 1
 
