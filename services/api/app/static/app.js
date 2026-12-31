@@ -62,6 +62,24 @@ async function readPage(kind, folderId, cursor) {
   return { items: await response.json(), next: response.headers.get("X-Next-Cursor") };
 }
 
+// The page keeps no copy, so it only needs to know THAT something changed, not what.
+let changesCursor = "now";
+let shownPages = 1;
+
+async function noticeChanges() {
+  const response = await fetch(`/api/changes?limit=1&cursor=${changesCursor}`).catch(() => null);
+  if (response?.status === 410) changesCursor = "now"; // The vault was restored from a backup.
+  if (!response?.ok) return;
+  const found = await response.json();
+  const news = found.items.length > 0;
+  if (news && document.querySelector("dialog[open]")) return; // Ask again when it is closed.
+  // One change is enough to redraw everything. The next question starts behind the last one.
+  changesCursor = news && found.more ? "now" : found.cursor;
+  if (!news) return;
+  if (shownPages === 1) await refreshFiles();
+  else showMessage("This list has changed. Reload the page to see it.");
+}
+
 // One "Show more" button per list. It adds the next page below the rows already there.
 function offerMore(kind, folderId, cursor) {
   const more = $(`more-${kind}`);
@@ -73,6 +91,7 @@ function offerMore(kind, folderId, cursor) {
     if (folderId !== openFolderId()) return;
     if (!page.items) return showMessage("The next page is unavailable right now.", "bad");
     $(`${kind.slice(0, -1)}-rows`).append(...page.items.map(ROW[kind]));
+    shownPages += 1;
     offerMore(kind, folderId, page.next);
   };
 }
@@ -88,6 +107,7 @@ async function refreshFiles() {
   const known = Boolean(folders.items && files.items);
   $("folder-rows").replaceChildren(...(folders.items ?? []).map(folderRow));
   $("file-rows").replaceChildren(...(files.items ?? []).map(fileRow));
+  shownPages = 1;
   offerMore("folders", folderId, folders.next);
   offerMore("files", folderId, files.next);
   const count = (folders.items?.length ?? 0) + (files.items?.length ?? 0);
@@ -273,3 +293,5 @@ refreshOwners();
 refreshHealth();
 refreshFiles();
 refreshUploads();
+noticeChanges();
+setInterval(noticeChanges, 3000);
