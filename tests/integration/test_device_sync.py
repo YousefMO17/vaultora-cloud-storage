@@ -118,6 +118,27 @@ def test_an_upload_whose_answer_never_came_is_not_done_twice(pair, lab, after):
     assert any(line.startswith("confirmed") for line in laptop.said) == after
 
 
+def test_a_request_that_arrives_late_and_its_repetition_are_one(pair, lab):
+    """The device asked, heard "not done", and sent again. Then both requests arrive."""
+    laptop, desktop = pair
+    laptop.write("late.txt", "slow line")
+    real, on_the_way = laptop.api.upload, []
+
+    def slow(*args):
+        on_the_way.append(args)
+        if len(on_the_way) == 1:
+            raise Offline("The test holds this request back.")
+        real(*on_the_way[0])
+        return real(*args)
+
+    laptop.api.upload = slow
+    with pytest.raises(Offline):
+        laptop.sync()
+    settle(laptop, desktop)
+    assert len(on_the_way) == 2
+    assert versions(lab, "late.txt") == 1
+
+
 def test_a_lost_answer_does_not_undo_what_came_after_it(pair, lab):
     """Sending version 1 again would hide the version that the other device made from it."""
     laptop, desktop = pair
@@ -261,6 +282,21 @@ def test_a_deletion_that_arrives_after_an_edit_brings_the_file_back(pair):
     desktop.sync()
     settle(laptop, desktop)
     assert laptop.tree() == desktop.tree() == {"Box": None, "Box/b.txt": b"edited first"}
+
+
+def test_a_deletion_waits_until_the_newer_version_was_seen(pair, lab):
+    laptop, desktop = pair
+    laptop.write("a.txt", "x")
+    settle(laptop, desktop)
+    desktop.write("a.txt", "a day of work")
+    desktop.sync()
+    (laptop.root / "a.txt").unlink()
+    laptop.api.download = lambda *args: "damaged on the way"
+    laptop.sync()
+    assert versions(lab, "a.txt") == 2  # Still there, not in the trash.
+    del laptop.api.download
+    settle(laptop, desktop)
+    assert laptop.tree() == desktop.tree() == {"a.txt": b"a day of work"}
 
 
 def test_both_changed_the_last_one_is_current_and_the_other_in_the_history(pair, lab):

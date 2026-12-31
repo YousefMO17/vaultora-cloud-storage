@@ -111,8 +111,8 @@ class Device:
     def _settle(self) -> None:
         """An upload was sent and no answer came. Ask before doing anything else.
 
-        Without this, our own version would look like somebody else's change, or a change that
-        somebody made after it would be overwritten by sending ours again.
+        Otherwise the change feed shows a version that this device does not recognise as its
+        own, and it looks as if somebody else had changed the file.
         """
         pending = self._state.pending
         if pending is None:
