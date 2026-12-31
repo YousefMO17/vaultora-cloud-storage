@@ -11,6 +11,7 @@ from .objects import ObjectStore
 log = logging.getLogger("vaultora")
 
 BATCH = 500  # Rows per transaction. A long transaction would block other work.
+MOST_BATCHES = 10  # Per step and round. The rest waits, and the worker's heartbeat stays fresh.
 
 
 def forget_files(conn: psycopg.Connection, file_ids: list[UUID]) -> None:
@@ -59,13 +60,14 @@ class Retention:
 
     @staticmethod
     def _repeat(step) -> int:
-        """Batch after batch, until a batch comes back smaller than it could be."""
+        """Batch after batch, until one comes back smaller than it could be."""
         total = 0
-        while True:
+        for _ in range(MOST_BATCHES):
             done = step()
             total += done
             if done < BATCH:
-                return total
+                break
+        return total
 
     def _expire_versions(self) -> int:
         """Old versions whose time is over. The current version has no replaced_at."""
